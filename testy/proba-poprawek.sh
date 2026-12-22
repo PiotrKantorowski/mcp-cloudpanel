@@ -44,8 +44,12 @@ spr "tag jako tablica odrzucony" "Tag ma być napisem" \
 echo "--- logi i lista narzedzi ---"
 spr "logi strony bez zgody odrzucone" "wyłączone logi" \
   "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"logi","arguments":{"domena":"blog.przyklad.pl"}}}')"
+PELNE='["strony"=>"*","zapis"=>true,"logi"=>true]'
+nazwy() { php -r 'require $argv[1]; echo implode(",", array_column(lista_narzedzi(eval("return ".$argv[2].";"), eval("return ".$argv[3].";")), "name"));' \
+  "$KORZEN/serwer/narzedzia.php" "$1" "$2"; }
+
 spr "sam odczyt: zostaja trzy narzedzia, bez pustych list stron" "strony,status,crony" \
-  "$(php -r 'require $argv[1]; echo implode(",",array_column(lista_narzedzi(["strony"=>["a.pl"=>["zapis"=>false]]]),"name"));' "$KORZEN/serwer/narzedzia.php")"
+  "$(nazwy '["strony"=>["a.pl"=>["zapis"=>false]]]' "$PELNE")"
 
 echo "--- H3: dziennik ---"
 spr "wpis zawiera adres IP" "127.0.0.1" "$(tail -1 "$SB/logs/mcp.log")"
@@ -65,6 +69,51 @@ echo "--- M6: limit rejestracji ---"
 for i in $(seq 1 30); do curl -sS -o /dev/null -X POST $B/register -H 'Content-Type: application/json' -d '{"redirect_uris":["https://a.example/cb"]}'; done
 spr "po 20 rejestracjach na godzine serwer odmawia" "Za dużo rejestracji" \
   "$(curl -sS -X POST $B/register -H 'Content-Type: application/json' -d '{"redirect_uris":["https://a.example/cb"]}')"
+
+echo "--- uprawnienia per osoba ---"
+ODCZYT='["strony"=>"*","zapis"=>false,"logi"=>false]'
+WASKO='["strony"=>["a.pl"],"zapis"=>true,"logi"=>true]'
+DWIE='["strony"=>["a.pl"=>["zapis"=>true,"logi"=>true],"b.pl"=>["zapis"=>true,"logi"=>true]]]'
+
+spr "bez prawa zapisu znikaja wdroz, cofnij i purge" "strony,status,crony" \
+  "$(nazwy '["strony"=>["a.pl"=>["zapis"=>true,"logi"=>false]]]' "$ODCZYT")"
+spr "bez prawa logow znika narzedzie logi" "strony,status,crony" \
+  "$(nazwy '["strony"=>["a.pl"=>["zapis"=>false,"logi"=>true]]]' "$ODCZYT")"
+spr "z pelnymi prawami widac komplet" "wdroz" \
+  "$(nazwy '["strony"=>["a.pl"=>["zapis"=>true,"logi"=>true]]]' "$PELNE")"
+
+# osoba przypisana do a.pl nie ma widziec b.pl w zadnej liscie wyboru
+WYNIK=$(php -r 'require $argv[1]; $t=lista_narzedzi(eval("return ".$argv[2].";"), eval("return ".$argv[3].";"));
+  foreach ($t as $n) { $w=(array)$n["inputSchema"]["properties"]; $e=$w["domena"]["enum"] ?? []; echo $n["name"], "=", implode("|",$e), " "; }' \
+  "$KORZEN/serwer/narzedzia.php" "$DWIE" "$WASKO")
+spr "lista stron zawezona do uprawnien osoby" "status=a.pl" "$WYNIK"
+spr "strona spoza uprawnien nie trafia do listy" "b.pl" "$(echo "$WYNIK" | grep -q 'b.pl' && echo 'wyciekla' || echo 'b.pl nieobecna')"
+
+# ten sam token, ale wpis w pliku tokenow zawezony do samego odczytu
+cp "$SB/tokeny.json" "$SB/tokeny.pelne.json"
+php -r '$t=$argv[1]; file_put_contents($argv[2], json_encode([
+  hash("sha256",$t) => ["opis"=>"Osoba testowa","strony"=>["sklep.przyklad.pl"],"zapis"=>false,"logi"=>false]]));' \
+  "$TOK" "$SB/tokeny.json"
+spr "odmowa wdrozenia osobie bez prawa zapisu" "Nie masz prawa zapisu" \
+  "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wdroz","arguments":{"domena":"sklep.przyklad.pl","tag":"prod-1"}}}')"
+spr "odmowa logow osobie bez prawa logow" "Nie masz prawa podglądu logów" \
+  "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"logi","arguments":{"domena":"sklep.przyklad.pl"}}}')"
+spr "strona spoza uprawnien wyglada jak nieistniejaca" "Nie znam strony" \
+  "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{"domena":"blog.przyklad.pl"}}}')"
+spr "strona z uprawnien dziala normalnie" "[status] [sklep.przyklad.pl]" \
+  "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{"domena":"sklep.przyklad.pl"}}}')"
+
+# dwa wpisy o tej samej nazwie: nie wiadomo, komu co wolno - odmowa
+php -r '$t=$argv[1]; file_put_contents($argv[2], json_encode([
+  hash("sha256",$t) => ["opis"=>"Bliznak","zapis"=>true],
+  hash("sha256",$t."x") => ["opis"=>"Bliznak","zapis"=>false]]));' "$TOK" "$SB/tokeny.json"
+spr "dwa wpisy o tej samej nazwie odrzucone" "Nazwy muszą być różne" \
+  "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"strony","arguments":{}}}')"
+
+# stary zapis - sama nazwa - ma dzialac jak dotad
+cp "$SB/tokeny.pelne.json" "$SB/tokeny.json"
+spr "stary format pliku tokenow daje pelne prawa" "sklep.przyklad.pl" \
+  "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wdroz","arguments":{"domena":"sklep.przyklad.pl","tag":"prod-1"}}}')"
 
 echo "--- sprzatanie porzuconych klientow ---"
 # klient sprzed doby, bez zetonu i bez kodu, ma zniknac; swiezy i uzywany maja zostac

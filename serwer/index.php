@@ -241,13 +241,13 @@ switch ($nazwaMetody) {
     case 'ping':
         $odp([]);
     case 'tools/list':
-        $odp(['tools' => lista_narzedzi($konf)]);
+        $odp(['tools' => lista_narzedzi($konf, uprawnienia_tozsamosci($konf, $kto))]);
     case 'tools/call':
         $nazwa = (string) ($param['name'] ?? '');
         $arg = (array) ($param['arguments'] ?? []);
         try {
             zapisz_log($konf, $kto, $nazwa . ' ' . json_encode($arg, JSON_UNESCAPED_UNICODE));
-            $odp(['content' => [['type' => 'text', 'text' => wykonaj_narzedzie($konf, $nazwa, $arg)]]]);
+            $odp(['content' => [['type' => 'text', 'text' => wykonaj_narzedzie($konf, $nazwa, $arg, uprawnienia_tozsamosci($konf, $kto))]]]);
         } catch (InvalidArgumentException $e) {
             $err(-32602, $e->getMessage());
         } catch (RuntimeException $e) {

@@ -48,13 +48,53 @@ function tozsamosc_z_tokenu(array $konf, string $token): ?string {
     if ($token === '' || !is_readable($konf['plik_tokenow'])) return null;
     $lista = json_decode((string) file_get_contents($konf['plik_tokenow']), true) ?: [];
     $szukany = skrot($token);
-    foreach ($lista as $s => $opis) {
-        if (hash_equals((string) $s, $szukany)) return (string) $opis;
+    foreach ($lista as $s => $wpis) {
+        if (!hash_equals((string) $s, $szukany)) continue;
+        // Wpis bywa samą nazwą albo tablicą z uprawnieniami - tożsamością jest nazwa.
+        $opis = is_array($wpis) ? (string) ($wpis['opis'] ?? '') : (string) $wpis;
+        return $opis === '' ? null : $opis;
     }
     return null;
 }
 
 /** Kto stoi za tym nagłówkiem Authorization? Przyjmuje zeton OAuth albo osobisty token. */
+// Co wolno tej osobie. Wpis w pliku tokenów bywa dwojaki:
+//   "skrót": "Piotr"                                   - stary zapis, pełne prawa
+//   "skrót": {"opis": "...", "strony": [...], ...}      - prawa wypisane wprost
+// Uprawnienia osoby nigdy niczego nie dodają ponad konfigurację stron - zawężają ją.
+function uprawnienia_tozsamosci(array $konf, string $tozsamosc): array {
+    $lista = json_decode((string) @file_get_contents($konf['plik_tokenow']), true) ?: [];
+    $znaleziony = null;
+    $ile = 0;
+    foreach ($lista as $wpis) {
+        $opis = is_array($wpis) ? (string) ($wpis['opis'] ?? '') : (string) $wpis;
+        if ($opis === $tozsamosc) { $ile++; $znaleziony = $wpis; }
+    }
+    if ($ile > 1) {
+        throw new RuntimeException("W pliku tokenów jest $ile wpisów nazwanych '$tozsamosc'. "
+            . 'Nazwy muszą być różne, bo po nich rozpoznaję, komu co wolno. Odmawiam wykonania akcji.');
+    }
+    if ($znaleziony === null) {
+        throw new RuntimeException("Nie znam już tożsamości '$tozsamosc' - wpis zniknął z pliku tokenów. "
+            . 'Zaloguj się ponownie.');
+    }
+    // Stary zapis: sama nazwa. Tyle praw, ile daje konfiguracja stron.
+    if (!is_array($znaleziony)) {
+        return ['strony' => '*', 'zapis' => true, 'logi' => true];
+    }
+    $strony = $znaleziony['strony'] ?? '*';
+    if (is_array($strony)) {
+        $strony = array_values(array_filter(array_map('strval', $strony), fn($d) => $d !== ''));
+    } elseif ($strony !== '*') {
+        $strony = [];
+    }
+    return [
+        'strony' => $strony,
+        'zapis'  => (bool) ($znaleziony['zapis'] ?? false),
+        'logi'   => (bool) ($znaleziony['logi'] ?? false),
+    ];
+}
+
 function kto_pyta(array $konf, string $naglowek): ?string {
     if (!preg_match('/^Bearer\s+(\S+)$/i', $naglowek, $m)) return null;
     $token = $m[1];

@@ -14,11 +14,23 @@ const AKCJE_ZAPISU = ['wdroz', 'cofnij', 'purge'];
 const NARZEDZIA = ['strony', 'status', 'logi', 'crony', 'wdroz', 'cofnij', 'purge'];
 const RODZAJE_LOGU = ['laravel', 'nginx', 'php', 'wdrozenia'];
 
-function lista_narzedzi(array $konf): array {
-    $domeny = array_keys($konf['strony']);
-    $zapisywalne = array_keys(array_filter($konf['strony'], fn($s) => $s['zapis']));
+// Czy ta osoba w ogóle widzi tę stronę.
+function wolno_strone(array $upr, string $domena): bool {
+    return $upr['strony'] === '*' || in_array($domena, $upr['strony'], true);
+}
+
+function lista_narzedzi(array $konf, array $upr): array {
+    // Osoba widzi przecięcie dwóch list: co dopuszcza konfiguracja strony i co wolno jej samej.
+    $jej = fn(array $d) => array_values(array_filter($d, fn($x) => wolno_strone($upr, $x)));
+
+    $domeny = $jej(array_keys($konf['strony']));
+    $zapisywalne = $upr['zapis']
+        ? $jej(array_keys(array_filter($konf['strony'], fn($s) => $s['zapis'])))
+        : [];
     // Logi mogą zawierać dane klientów, więc są wyłączone, dopóki strona nie ma 'logi' => true.
-    $logowalne = array_keys(array_filter($konf['strony'], fn($s) => $s['logi'] ?? false));
+    $logowalne = $upr['logi']
+        ? $jej(array_keys(array_filter($konf['strony'], fn($s) => $s['logi'] ?? false)))
+        : [];
 
     $domena = fn(array $dozwolone) => [
         'type' => 'string', 'enum' => array_values($dozwolone),
@@ -89,25 +101,42 @@ function lista_narzedzi(array $konf): array {
         fn($n) => (((array) $n['inputSchema']['properties'])['domena']['enum'] ?? null) !== []));
 }
 
-function wykonaj_narzedzie(array $konf, string $nazwa, array $arg): string {
+function wykonaj_narzedzie(array $konf, string $nazwa, array $arg, array $upr): string {
     if (!in_array($nazwa, NARZEDZIA, true)) {
         throw new InvalidArgumentException("Nie znam narzędzia '$nazwa'.");
     }
 
     if ($nazwa === 'strony') {
-        $w = sprintf("%-42s %-34s %-5s %-10s %s\n", 'DOMENA', 'UŻYTKOWNIK', 'PHP', 'RODZAJ', 'ZAPIS');
+        // Kolumny ZAPIS i LOGI mówią, co wolno TOBIE, a nie co dopuszcza sama konfiguracja -
+        // inaczej widziałbyś 'tak' przy stronie, na której i tak dostaniesz odmowę.
+        $w = sprintf("%-42s %-34s %-5s %-10s %-5s %s\n",
+                     'DOMENA', 'UŻYTKOWNIK', 'PHP', 'RODZAJ', 'ZAPIS', 'LOGI');
         foreach ($konf['strony'] as $d => $s) {
-            $w .= sprintf("%-42s %-34s %-5s %-10s %s\n",
-                $d, $s['uzytkownik'], $s['php'], $s['rodzaj'], $s['zapis'] ? 'tak' : 'nie');
+            if (!wolno_strone($upr, $d)) continue;
+            $w .= sprintf("%-42s %-34s %-5s %-10s %-5s %s\n", $d, $s['uzytkownik'], $s['php'], $s['rodzaj'],
+                ($s['zapis'] && $upr['zapis']) ? 'tak' : 'nie',
+                (($s['logi'] ?? false) && $upr['logi']) ? 'tak' : 'nie');
         }
         return $w;
     }
 
     $domena = (string) ($arg['domena'] ?? '');
-    if (!isset($konf['strony'][$domena])) {
+    // Strona spoza uprawnień tej osoby odpowiada tak samo jak nieistniejąca: inaczej
+    // odmowa sama w sobie zdradzałaby, że taka strona na serwerze jest.
+    if (!isset($konf['strony'][$domena]) || !wolno_strone($upr, $domena)) {
         throw new InvalidArgumentException("Nie znam strony '$domena'. Wywołaj narzędzie strony.");
     }
     $strona = $konf['strony'][$domena];
+
+    if (in_array($nazwa, AKCJE_ZAPISU, true) && !$upr['zapis']) {
+        throw new InvalidArgumentException(
+            "Nie masz prawa zapisu. Nadaje się je we wpisie osoby w pliku tokenów serwera MCP.");
+    }
+
+    if ($nazwa === 'logi' && !$upr['logi']) {
+        throw new InvalidArgumentException(
+            'Nie masz prawa podglądu logów. Nadaje się je we wpisie osoby w pliku tokenów serwera MCP.');
+    }
 
     if (in_array($nazwa, AKCJE_ZAPISU, true) && !$strona['zapis']) {
         throw new InvalidArgumentException(

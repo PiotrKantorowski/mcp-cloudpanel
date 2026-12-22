@@ -103,6 +103,40 @@ echo "$TOKEN"
 Ostatnia linia wypisuje token **raz**. Zapisz go w menedżerze haseł i wyczyść historię
 powłoki. Odebranie dostępu to usunięcie wpisu z `~/tokeny.json`.
 
+#### Co komu wolno
+
+Wpis może być samą nazwą albo tablicą, która zawęża uprawnienia tej osoby:
+
+```json
+{
+  "<skrót>": "Właścicielka serwera",
+
+  "<skrót>": {
+    "opis":   "Wdrożeniowiec sklepu",
+    "strony": ["sklep.przyklad.pl"],
+    "zapis":  true,
+    "logi":   true
+  }
+}
+```
+
+| klucz | znaczenie | brak klucza |
+|---|---|---|
+| `opis` | nazwa w dzienniku i na ekranie zgody; musi być niepowtarzalna | wpis nie działa |
+| `strony` | lista domen, które ta osoba w ogóle widzi | wszystkie z konfiguracji |
+| `zapis` | czy wolno jej `wdroz`, `cofnij` i `purge` | nie |
+| `logi` | czy wolno jej `logi` | nie |
+
+Uprawnienia osoby **zawężają** konfigurację stron, nigdy jej nie poszerzają. Wdrożenie
+wymaga zarówno `'zapis' => true` przy stronie, jak i `"zapis": true` przy osobie.
+
+Sama nazwa, bez tablicy, znaczy tyle co dotąd — pełne prawa w granicach konfiguracji.
+Stare pliki tokenów działają bez zmian.
+
+Narzędzie, do którego osoba nie ma ani jednej strony, znika z jej listy. Strona spoza jej
+uprawnień odpowiada tak samo jak nieistniejąca, żeby sama odmowa nie zdradzała, że taka
+strona na serwerze jest. Pełny przykład: [`serwer/tokeny.przyklad.json`](serwer/tokeny.przyklad.json).
+
 ### 4. Nagłówek Authorization przez nginx
 
 PHP-FPM bywa, że nie dostaje `Authorization`. Jeśli serwer odpowiada 401 mimo dobrego
@@ -252,8 +286,9 @@ zastrzeżony dla planu Business i wyżej.
 
 ## Co wiadomo, że jest do zrobienia
 
-- Brak zakresów OAuth: każdy żeton może wszystko, co może jego właściciel. Nie ma żetonu
-  tylko do odczytu.
+- Brak zakresów OAuth. Uprawnienia są przypisane do osoby w pliku tokenów, nie do
+  pojedynczego żetonu: każdy żeton wydany danej osobie może dokładnie tyle, ile ona.
+  Nie da się wydać jednemu programowi węższego dostępu niż drugiemu.
 - Brak wykrywania ponownego użycia żetonu odświeżenia (RFC 9700).
 - `purge` zakłada Varnisha na `127.0.0.1:6081` i nie był sprawdzony na żywym Varnishu.
 
