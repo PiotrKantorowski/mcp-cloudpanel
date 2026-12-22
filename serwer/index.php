@@ -191,7 +191,22 @@ if ($kto === null) {
     // Ten nagłówek mówi klientowi, gdzie szukać serwera autoryzacji.
     header(sprintf('WWW-Authenticate: Bearer resource_metadata="%s/.well-known/oauth-protected-resource"',
                    adres_bazowy($konf)));
-    json_wyjscie(['error' => 'invalid_token'], 401);
+
+    // Brak nagłówka to zupełnie inna usterka niż zły żeton, a bez rozróżnienia
+    // obie wyglądają tak samo i szuka się nie tam. PHP-FPM bywa, że nie dostaje
+    // Authorization, bo nginx go nie przekazuje - to jedna linia w vhoście.
+    if ($naglowek === '') {
+        json_wyjscie([
+            'error' => 'invalid_request',
+            'error_description' => 'Zadanie nie mialo naglowka Authorization. Jesli klient go wyslal, '
+                                 . 'to nginx nie przekazuje go do PHP-FPM: dodaj do vhosta '
+                                 . 'fastcgi_param HTTP_AUTHORIZATION $http_authorization; (README, punkt 4).',
+        ], 401);
+    }
+
+    json_wyjscie(['error' => 'invalid_token',
+                  'error_description' => 'Naglowek Authorization dotarl, ale ten zeton nie jest znany '
+                                       . 'albo wygasl. Nginx przekazuje naglowek poprawnie.'], 401);
 }
 
 if ($metoda !== 'POST') {

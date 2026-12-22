@@ -71,7 +71,12 @@ spr "stary zeton odswiezenia juz nie dziala (rotacja)" 'nieznany albo przetermin
 
 echo "--- 7. MCP ---"
 mcp() { curl -sS -X POST $B/mcp -H "Authorization: Bearer $1" -H 'Content-Type: application/json' -d "$2"; }
-spr "bez tokenu 401" 'invalid_token' "$(curl -sS -X POST $B/mcp -d '{}')"
+spr "brak naglowka Authorization rozpoznany osobno" 'invalid_request' "$(curl -sS -X POST $B/mcp -d '{}')"
+spr "i wskazuje na vhost nginx" 'fastcgi_param HTTP_AUTHORIZATION' "$(curl -sS -X POST $B/mcp -d '{}')"
+spr "zly zeton to inny blad niz brak naglowka" 'invalid_token' \
+  "$(curl -sS -X POST $B/mcp -H 'Authorization: Bearer nieistniejacy' -d '{}')"
+spr "i mowi, ze naglowek jednak dotarl" 'Nginx przekazuje naglowek poprawnie' \
+  "$(curl -sS -X POST $B/mcp -H 'Authorization: Bearer nieistniejacy' -d '{}')"
 spr "naglowek WWW-Authenticate wskazuje metadane" 'resource_metadata=' \
   "$(curl -sS -i -X POST $B/mcp -d '{}' | tr -d '\r' | grep -i www-authenticate)"
 spr "initialize uzgadnia wersje klienta" '"protocolVersion":"2025-03-26"' \
