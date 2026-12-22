@@ -17,13 +17,15 @@ const RODZAJE_LOGU = ['laravel', 'nginx', 'php', 'wdrozenia'];
 function lista_narzedzi(array $konf): array {
     $domeny = array_keys($konf['strony']);
     $zapisywalne = array_keys(array_filter($konf['strony'], fn($s) => $s['zapis']));
+    // Logi mogą zawierać dane klientów, więc są wyłączone, dopóki strona nie ma 'logi' => true.
+    $logowalne = array_keys(array_filter($konf['strony'], fn($s) => $s['logi'] ?? false));
 
     $domena = fn(array $dozwolone) => [
         'type' => 'string', 'enum' => array_values($dozwolone),
         'description' => 'Domena strony.',
     ];
 
-    return [
+    $narzedzia = [
         [
             'name' => 'strony',
             'description' => 'Wypisuje strony na serwerze: użytkownika, wersję PHP, rodzaj '
@@ -42,7 +44,7 @@ function lista_narzedzi(array $konf): array {
             'description' => 'Ostatnie wiersze logu. Czas w logach Laravela jest w UTC, '
                            . 'czyli o godzinę wcześniejszy niż polski.',
             'inputSchema' => ['type' => 'object', 'required' => ['domena'], 'properties' => [
-                'domena' => $domena($domeny),
+                'domena' => $domena($logowalne),
                 'rodzaj' => ['type' => 'string', 'enum' => ['laravel', 'nginx', 'php', 'wdrozenia'],
                              'description' => 'Który log. Domyślnie laravel.'],
                 'linie'  => ['type' => 'integer', 'minimum' => 1, 'maximum' => 200,
@@ -81,6 +83,10 @@ function lista_narzedzi(array $konf): array {
                 'properties' => ['domena' => $domena($zapisywalne)]],
         ],
     ];
+
+    // Narzędzie bez żadnej strony znika z listy: pusty enum to niepoprawny schemat.
+    return array_values(array_filter($narzedzia,
+        fn($n) => (((array) $n['inputSchema']['properties'])['domena']['enum'] ?? null) !== []));
 }
 
 function wykonaj_narzedzie(array $konf, string $nazwa, array $arg): string {
@@ -109,6 +115,12 @@ function wykonaj_narzedzie(array $konf, string $nazwa, array $arg): string {
             . "nie stąd." . ($strona['rodzaj'] === 'wordpress'
                 ? ' To WordPress - aktualizuje się go z panelu WordPressa, nie tagiem gita.' : '')
         );
+    }
+
+    if ($nazwa === 'logi' && !($strona['logi'] ?? false)) {
+        throw new InvalidArgumentException(
+            "Strona $domena ma wyłączone logi, bo mogą zawierać dane klientów. "
+            . 'Włącza się je w konfiguracji serwera MCP, nie stąd.');
     }
 
     // Sprawdzamy przed sklejeniem argumentu, nie po - inaczej tablica w 'rodzaj'

@@ -81,7 +81,7 @@ sudo cp ~mcp/apps/serwer-mcp/instalacja/sudoers.przyklad /etc/sudoers.d/mcp
 sudo $EDITOR /etc/sudoers.d/mcp          # konta muszą zgadzać się z konfiguracja.php
 sudo chown root:root /etc/sudoers.d/mcp && sudo chmod 440 /etc/sudoers.d/mcp
 sudo visudo -c                            # musi powiedzieć: parsed OK
-sudo -l -U mcp                            # ma pokazać dwie reguły: ODCZYT i ZAPIS
+sudo -l -U mcp                            # ma pokazać reguły: ODCZYT, LOGI i ZAPIS
 ```
 
 Właścicielem `mcp-akcja` musi być root, a konto serwera MCP nie może mieć do niego zapisu.
@@ -116,6 +116,18 @@ Przy okazji warto podnieść `fastcgi_read_timeout` do najdłuższego realnego w
 Sam wykonawca ucina wdrożenie po 900 sekundach (`MCP_LIMIT_WDROZENIA`), żeby nie
 zostawiać procesu sierotą.
 
+### 4a. Adresy `/.well-known` (CloudPanel)
+
+Szablon CloudPanelu serwuje `/.well-known` jako pliki, więc wykrywanie OAuth kończy się błędem 404
+i klient się nie podłączy. Przed blok `location ~ /.well-known` w vhoście dodaj:
+
+```nginx
+location ~ ^/\.well-known/oauth-(authorization-server|protected-resource)(/|$) {
+  proxy_pass http://127.0.0.1:8080;
+  proxy_set_header Host $host;
+}
+```
+
 ### 5. Próba
 
 ```bash
@@ -124,7 +136,7 @@ curl -sS -X POST https://mcp.przyklad.pl/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | head -c 300
 ```
 
-Ma wypisać listę siedmiu narzędzi.
+Ma wypisać listę narzędzi. Narzędzie, z którego żadna strona nie może skorzystać (np. `wdroz` bez stron z zapisem), nie jest pokazywane.
 
 ## Jak wygląda logowanie
 

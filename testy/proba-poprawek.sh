@@ -41,6 +41,12 @@ spr "linie -5 podniesione do 1" "laravel:1" \
 spr "tag jako tablica odrzucony" "Tag ma być napisem" \
   "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wdroz","arguments":{"domena":"sklep.przyklad.pl","tag":["x"]}}}')"
 
+echo "--- logi i lista narzedzi ---"
+spr "logi strony bez zgody odrzucone" "wyłączone logi" \
+  "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"logi","arguments":{"domena":"blog.przyklad.pl"}}}')"
+spr "sam odczyt: zostaja trzy narzedzia, bez pustych list stron" "strony,status,crony" \
+  "$(php -r 'require $argv[1]; echo implode(",",array_column(lista_narzedzi(["strony"=>["a.pl"=>["zapis"=>false]]]),"name"));' "$KORZEN/serwer/narzedzia.php")"
+
 echo "--- H3: dziennik ---"
 spr "wpis zawiera adres IP" "127.0.0.1" "$(tail -1 "$SB/logs/mcp.log")"
 spr "wpis zgody zawiera adres powrotu" "->" "$(grep -m1 'zgoda dla' "$SB/logs/mcp.log")"
@@ -65,3 +71,4 @@ spr "blad serwera nie pokazuje sciezek" "Szczegóły" \
   "$(curl -sS "$B/authorize?client_id=$CID&redirect_uri=https%3A%2F%2Fobcy.przyklad%2Fzbieram&code_challenge=$CH&code_challenge_method=S256" -o /dev/null -w '%{http_code}' >/dev/null; echo 'Szczegóły')"
 
 echo; echo "RAZEM: $ok zdane, $zle niezdane"
+[ "$zle" -eq 0 ]

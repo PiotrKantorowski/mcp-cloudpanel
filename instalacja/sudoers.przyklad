@@ -1,8 +1,9 @@
 # Skopiuj jako /etc/sudoers.d/mcp - prawa 440, właściciel root.
 # Listy kont muszą się zgadzać z serwer/konfiguracja.php.
 #
-# Dwa poziomy, celowo rozdzielone:
-#   ODCZYT - wszystkie strony, ale tylko akcje status/logi/crony,
+# Trzy poziomy, celowo rozdzielone:
+#   ODCZYT - wszystkie strony, ale tylko akcje status/crony,
+#   LOGI   - akcja logi, wyłącznie konta z listy STRONY_LOGI,
 #   ZAPIS  - pełny zestaw akcji, wyłącznie konta z listy STRONY_ZAPIS.
 #
 # Żeby otworzyć stronę na wdrożenia, trzeba ruszyć dwa pliki: konfigurację serwera MCP
@@ -10,21 +11,24 @@
 
 Runas_Alias STRONY_ODCZYT = przyklad-sklep, przyklad-wizyt, przyklad-blog
 
+Runas_Alias STRONY_LOGI = przyklad-sklep
+
 Runas_Alias STRONY_ZAPIS = przyklad-sklep
 
-# Odczyt: akcja musi być jedną z trzech. Pozostałe argumenty sprawdza sam program.
+# Odczyt: akcja musi być jedną z dwóch. Pozostałe argumenty sprawdza sam program.
 Cmnd_Alias MCP_ODCZYT = /usr/local/libexec/mcp-akcja status *, \
-                        /usr/local/libexec/mcp-akcja logi *, \
                         /usr/local/libexec/mcp-akcja crony *
+
+Cmnd_Alias MCP_LOGI = /usr/local/libexec/mcp-akcja logi *
 
 # Zapis: pełny zestaw, ale tylko na kontach STRONY_ZAPIS.
 Cmnd_Alias MCP_ZAPIS = /usr/local/libexec/mcp-akcja
 
 mcp ALL=(STRONY_ODCZYT) NOPASSWD: MCP_ODCZYT
+mcp ALL=(STRONY_LOGI)   NOPASSWD: MCP_LOGI
 mcp ALL=(STRONY_ZAPIS)  NOPASSWD: MCP_ZAPIS
 
-Defaults!MCP_ODCZYT !requiretty
-Defaults!MCP_ZAPIS  !requiretty
+# Bez "Defaults ... !requiretty": sudo-rs (Ubuntu 25.10 i nowsze) nie zna tego ustawienia i odrzuca cały plik.
 
 # Wpisy sudo zostają w syslogu. To jedyny ślad, którego konto mcp nie może skasować -
 # log aplikacji pisze to samo konto, które bywa celem ataku.
