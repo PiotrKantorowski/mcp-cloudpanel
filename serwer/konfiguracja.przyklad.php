@@ -4,10 +4,11 @@
 
 return [
     // Mapa stron. Odczyt obejmuje wszystkie, zapis tylko te z 'zapis' => true.
+    // Logi tylko tam, gdzie 'logi' => true: ich treść trafia do dostawcy modelu, a mogą być w niej dane klientów.
     // Użytkownik musi się zgadzać z kontem systemowym strony - to jako ono
     // uruchamiany jest wykonawca.
     'strony' => [
-        'sklep.przyklad.pl'    => ['uzytkownik' => 'przyklad-sklep', 'php' => '8.4', 'rodzaj' => 'laravel',   'zapis' => true],
+        'sklep.przyklad.pl'    => ['uzytkownik' => 'przyklad-sklep', 'php' => '8.4', 'rodzaj' => 'laravel',   'zapis' => true, 'logi' => true],
         'wizytowka.przyklad.pl'=> ['uzytkownik' => 'przyklad-wizyt', 'php' => '8.4', 'rodzaj' => 'php',       'zapis' => false],
         'blog.przyklad.pl'     => ['uzytkownik' => 'przyklad-blog',  'php' => '8.3', 'rodzaj' => 'wordpress', 'zapis' => false],
     ],

@@ -97,3 +97,4 @@ spr "powiadomienie bez odpowiedzi (202)" '202' \
 
 echo
 echo "RAZEM: $ok zdane, $zle niezdane"
+[ "$zle" -eq 0 ]

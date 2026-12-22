@@ -79,7 +79,7 @@ case "$AKCJA" in
     [[ "$LINIE" =~ ^[0-9]+$ ]] && [ "$LINIE" -ge 1 ] && [ "$LINIE" -le 200 ] || LINIE=50
     case "$RODZAJ" in
       laravel)    PLIK=$(ls -t "$APP"/storage/logs/laravel*.log 2>/dev/null | head -1 || true) ;;
-      nginx)      PLIK=$(ls -t "$HOME"/logs/nginx/*error*.log "$HOME"/logs/nginx/*.log 2>/dev/null | head -1 || true) ;;
+      nginx)      PLIK=$(ls -t "$HOME"/logs/nginx/*error*.log 2>/dev/null | head -1 || true) ;;
       php)        PLIK="$HOME/logs/php/error.log" ;;
       wdrozenia)  PLIK="$HOME/logs/wdrozenia.log" ;;
       *)          echo "Nieznany rodzaj logu."; exit 2 ;;
