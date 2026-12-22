@@ -1,5 +1,11 @@
-# Dane działającego serwera - nie trafiają do repozytorium
+# Prawdziwa mapa stron i kont kancelarii - nigdy do repozytorium.
 serwer/konfiguracja.php
+instalacja/sudoers-*
+!instalacja/sudoers.przyklad
+
+# Dane działającego serwera.
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
 tokeny.json
-oauth.sqlite*
-*.log
+logs/

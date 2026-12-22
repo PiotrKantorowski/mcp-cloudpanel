@@ -8,6 +8,12 @@ const WERSJE_PROTOKOLU = ['2025-06-18', '2025-03-26', '2024-11-05'];
 // Akcje zapisujące - wyłącznie tam, gdzie konfiguracja ma 'zapis' => true.
 const AKCJE_ZAPISU = ['wdroz', 'cofnij', 'purge'];
 
+// Pełna lista narzędzi. Nazwa spoza niej nie ma prawa dojść do sudo - inaczej
+// każda akcja dopisana kiedyś do mcp-akcja staje się od razu wywoływalna z sieci,
+// i to z pominięciem sprawdzenia 'zapis'.
+const NARZEDZIA = ['strony', 'status', 'logi', 'crony', 'wdroz', 'cofnij', 'purge'];
+const RODZAJE_LOGU = ['laravel', 'nginx', 'php', 'wdrozenia'];
+
 function lista_narzedzi(array $konf): array {
     $domeny = array_keys($konf['strony']);
     $zapisywalne = array_keys(array_filter($konf['strony'], fn($s) => $s['zapis']));
@@ -68,7 +74,8 @@ function lista_narzedzi(array $konf): array {
         ],
         [
             'name' => 'purge',
-            'description' => 'Czyści pamięć podręczną Varnisha dla strony. '
+            'description' => 'Czyści pamięć podręczną Varnisha tej jednej strony '
+                           . '(żądanie PURGE do Varnisha na 127.0.0.1:6081). '
                            . 'Pamięci Cloudflare to nie dotyczy.',
             'inputSchema' => ['type' => 'object', 'required' => ['domena'],
                 'properties' => ['domena' => $domena($zapisywalne)]],
@@ -77,6 +84,10 @@ function lista_narzedzi(array $konf): array {
 }
 
 function wykonaj_narzedzie(array $konf, string $nazwa, array $arg): string {
+    if (!in_array($nazwa, NARZEDZIA, true)) {
+        throw new InvalidArgumentException("Nie znam narzędzia '$nazwa'.");
+    }
+
     if ($nazwa === 'strony') {
         $w = sprintf("%-42s %-34s %-5s %-10s %s\n", 'DOMENA', 'UŻYTKOWNIK', 'PHP', 'RODZAJ', 'ZAPIS');
         foreach ($konf['strony'] as $d => $s) {
@@ -100,17 +111,24 @@ function wykonaj_narzedzie(array $konf, string $nazwa, array $arg): string {
         );
     }
 
+    // Sprawdzamy przed sklejeniem argumentu, nie po - inaczej tablica w 'rodzaj'
+    // najpierw zamienia się po cichu w napis "Array".
+    if ($nazwa === 'logi' && !in_array($arg['rodzaj'] ?? 'laravel', RODZAJE_LOGU, true)) {
+        throw new InvalidArgumentException('Nieznany rodzaj logu.');
+    }
+    if ($nazwa === 'wdroz' && isset($arg['tag']) && !is_string($arg['tag'])) {
+        throw new InvalidArgumentException('Tag ma być napisem.');
+    }
+
     $dodatkowy = match ($nazwa) {
-        'logi'  => ($arg['rodzaj'] ?? 'laravel') . ':' . (string) (int) ($arg['linie'] ?? 50),
+        // Zakres z opisu narzędzia egzekwujemy tutaj, a nie dopiero w wykonawcy.
+        'logi'  => ($arg['rodzaj'] ?? 'laravel') . ':' . max(1, min(200, (int) ($arg['linie'] ?? 50))),
         'wdroz' => (string) ($arg['tag'] ?? ''),
         default => '',
     };
 
     if ($nazwa === 'wdroz' && $dodatkowy !== '' && !preg_match('/^prod-[0-9A-Za-z._-]+$/', $dodatkowy)) {
         throw new InvalidArgumentException("Tag '$dodatkowy' nie wygląda na tag wdrożeniowy prod-*.");
-    }
-    if ($nazwa === 'logi' && !in_array($arg['rodzaj'] ?? 'laravel', ['laravel','nginx','php','wdrozenia'], true)) {
-        throw new InvalidArgumentException('Nieznany rodzaj logu.');
     }
 
     $polecenie = sprintf('sudo -n -u %s %s %s %s %s 2>&1',

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// Front controller serwera MCP.
+// Front controller serwera MCP kancelarii.
 //   POST /mcp          - protokół MCP (JSON-RPC 2.0)
 //   GET|POST /authorize - zgoda użytkownika
 //   POST /token, /register
@@ -18,6 +18,24 @@ header('Referrer-Policy: no-referrer');
 $sciezka = '/' . trim(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '', '/');
 $metoda  = $_SERVER['REQUEST_METHOD'] ?? 'GET';
 
+// Nic nie ma prawa wyjść na zewnątrz jako goły błąd PHP: ani treść wyjątku,
+// ani ścieżka na dysku. Szczegóły idą do logu błędów serwera.
+set_exception_handler(function (Throwable $e) use ($sciezka): void {
+    error_log('serwer-mcp: ' . $e->getMessage() . ' @ ' . $e->getFile() . ':' . $e->getLine());
+    http_response_code(500);
+    if ($sciezka === '/mcp') {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['jsonrpc' => '2.0', 'id' => null,
+            'error' => ['code' => -32603, 'message' => 'Błąd po stronie serwera. Szczegóły w logu.']],
+            JSON_UNESCAPED_UNICODE);
+        return;
+    }
+    header('Content-Type: text/html; charset=utf-8');
+    echo '<!doctype html><meta charset="utf-8"><title>Błąd</title>'
+       . '<p style="font:16px system-ui;max-width:34em;margin:4em auto">'
+       . 'Serwer nie mógł obsłużyć tego żądania. Szczegóły zapisano w logu błędów.</p>';
+});
+
 function json_wyjscie(array $dane, int $kod = 200): never {
     http_response_code($kod);
     header('Content-Type: application/json; charset=utf-8');
@@ -30,9 +48,27 @@ function cialo_json(): array {
     return json_decode($s, true) ?: [];
 }
 
+/**
+ * Dziennik jest obietnicą wobec kancelarii, nie udogodnieniem. Jeśli wpis nie
+ * przechodzi, akcja ma się nie wykonać - lepiej odmowa niż działanie bez śladu.
+ */
 function zapisz_log(array $konf, string $kto, string $co): void {
-    @file_put_contents($konf['log'], sprintf("%s\t%s\t%s\n", gmdate('c'), $kto, $co),
-                       FILE_APPEND | LOCK_EX);
+    $katalog = dirname($konf['log']);
+    if (!is_dir($katalog)) { @mkdir($katalog, 0700, true); }
+
+    $ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '-');
+    $podane = (string) ($_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['HTTP_X_FORWARDED_FOR'] ?? '');
+    if ($podane !== '') {
+        // Nagłówek od klienta, nie od sieci - zapisujemy, ale nie udajemy, że to fakt.
+        $ip .= ' (podane: ' . substr((string) preg_replace('/[^0-9a-fA-F.:, ]/', '', $podane), 0, 60) . ')';
+    }
+
+    $wiersz = sprintf("%s\t%s\t%s\t%s\n", gmdate('c'), $ip, $kto, $co);
+    if (@file_put_contents($konf['log'], $wiersz, FILE_APPEND | LOCK_EX) === false) {
+        throw new RuntimeException(
+            'Nie mogę dopisać do dziennika ' . $konf['log'] . '. Odmawiam wykonania akcji, '
+            . 'bo zostałaby bez śladu. Sprawdź, czy katalog istnieje i czy konto ma do niego zapis.');
+    }
 }
 
 // --- odkrywanie -------------------------------------------------------------
@@ -77,14 +113,16 @@ if ($sciezka === '/authorize') {
         $kto = tozsamosc_z_tokenu($konf, (string) ($_POST['token'] ?? ''));
         if ($kto !== null) {
             $kod = wydaj_kod($konf, $wniosek, $kto);
-            zapisz_log($konf, $kto, 'zgoda dla ' . $wniosek['klient']['nazwa']);
+            zapisz_log($konf, $kto,
+                'zgoda dla ' . $wniosek['klient']['nazwa'] . ' -> ' . $wniosek['powrot']);
             $adres = $wniosek['powrot'] . (str_contains($wniosek['powrot'], '?') ? '&' : '?')
                    . http_build_query(['code' => $kod, 'state' => $wniosek['stan']]);
             header('Location: ' . $adres, true, 302);
             exit;
         }
         $blad = 'Ten token nie jest mi znany.';
-        zapisz_log($konf, '(nieznany)', 'nieudana zgoda dla ' . $wniosek['klient']['nazwa']);
+        zapisz_log($konf, '(nieznany)',
+            'nieudana zgoda dla ' . $wniosek['klient']['nazwa'] . ' -> ' . $wniosek['powrot']);
         usleep(400000); // odrobinę spowalnia zgadywanie
     }
 
@@ -92,15 +130,22 @@ if ($sciezka === '/authorize') {
     $ukryte = '';
     foreach (['client_id','redirect_uri','code_challenge','code_challenge_method','state',
               'response_type','scope'] as $p) {
+        $wartosc = $zrodlo[$p] ?? '';
         $ukryte .= sprintf('<input type="hidden" name="%s" value="%s">',
-                           $p, htmlspecialchars((string) ($zrodlo[$p] ?? '')));
+                           $p, htmlspecialchars(is_string($wartosc) ? $wartosc : ''));
     }
     echo '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-       . '<title>Dostęp do serwera</title>'
+       . '<title>Dostęp do serwera kancelarii</title>'
        . '<div style="font:16px/1.5 system-ui;max-width:26em;margin:3em auto;padding:0 1em">'
-       . '<h1 style="font-size:1.25em">Dostęp do serwera</h1><p>'
-       . htmlspecialchars($wniosek['klient']['nazwa'])
-       . ' prosi o dostęp do narzędzi serwera. Podaj swój token osobisty.</p>'
+       . '<h1 style="font-size:1.25em">Dostęp do serwera kancelarii</h1><p>'
+       . '<b>' . htmlspecialchars(mb_substr($wniosek['klient']['nazwa'], 0, 120)) . '</b>'
+       . ' prosi o dostęp do narzędzi serwera, w tym do wdrożeń.</p>'
+       . '<p style="background:#f4f4f4;border-left:3px solid #999;padding:.7em 1em;margin:1em 0">'
+       . 'Po zatwierdzeniu dostęp trafi pod adres:<br><b style="word-break:break-all">'
+       . htmlspecialchars($wniosek['powrot']) . '</b><br>'
+       . '<span style="color:#555">Nazwę powyżej podaje sam program, który prosi o dostęp. '
+       . 'Wiarygodny jest wyłącznie ten adres. Jeśli go nie rozpoznajesz - zamknij tę stronę.</span></p>'
+       . '<p>Podaj swój token osobisty.</p>'
        . ($blad ? '<p style="color:#b00">' . htmlspecialchars($blad) . '</p>' : '')
        . '<form method="post">' . $ukryte
        . '<input type="password" name="token" autocomplete="off" autofocus required '
@@ -164,8 +209,8 @@ switch ($nazwaMetody) {
             'protocolVersion' => in_array($param['protocolVersion'] ?? '', WERSJE_PROTOKOLU, true)
                 ? $param['protocolVersion'] : WERSJE_PROTOKOLU[0],
             'capabilities' => ['tools' => ['listChanged' => false]],
-            'serverInfo' => ['name' => 'mcp-cloudpanel', 'version' => '1.0.0'],
-            'instructions' => 'Narzędzia do obsługi serwera: stan stron, logi, '
+            'serverInfo' => ['name' => 'serwer-kancelarii', 'version' => '1.0.0'],
+            'instructions' => 'Narzędzia do obsługi serwera kancelarii: stan stron, logi, '
                             . 'crony oraz wdrożenia i wycofania dla aplikacji z włączonym zapisem.',
         ]);
     case 'ping':
@@ -175,8 +220,8 @@ switch ($nazwaMetody) {
     case 'tools/call':
         $nazwa = (string) ($param['name'] ?? '');
         $arg = (array) ($param['arguments'] ?? []);
-        zapisz_log($konf, $kto, $nazwa . ' ' . json_encode($arg, JSON_UNESCAPED_UNICODE));
         try {
+            zapisz_log($konf, $kto, $nazwa . ' ' . json_encode($arg, JSON_UNESCAPED_UNICODE));
             $odp(['content' => [['type' => 'text', 'text' => wykonaj_narzedzie($konf, $nazwa, $arg)]]]);
         } catch (InvalidArgumentException $e) {
             $err(-32602, $e->getMessage());

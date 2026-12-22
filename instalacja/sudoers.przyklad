@@ -1,0 +1,30 @@
+# Skopiuj jako /etc/sudoers.d/mcp - prawa 440, właściciel root.
+# Listy kont muszą się zgadzać z serwer/konfiguracja.php.
+#
+# Dwa poziomy, celowo rozdzielone:
+#   ODCZYT - wszystkie strony, ale tylko akcje status/logi/crony,
+#   ZAPIS  - pełny zestaw akcji, wyłącznie konta z listy STRONY_ZAPIS.
+#
+# Żeby otworzyć stronę na wdrożenia, trzeba ruszyć dwa pliki: konfigurację serwera MCP
+# ('zapis' => true) i ten plik. Jedno bez drugiego nie wystarcza - a ten wymaga roota.
+
+Runas_Alias STRONY_ODCZYT = przyklad-sklep, przyklad-wizyt, przyklad-blog
+
+Runas_Alias STRONY_ZAPIS = przyklad-sklep
+
+# Odczyt: akcja musi być jedną z trzech. Pozostałe argumenty sprawdza sam program.
+Cmnd_Alias MCP_ODCZYT = /usr/local/libexec/mcp-akcja status *, \
+                        /usr/local/libexec/mcp-akcja logi *, \
+                        /usr/local/libexec/mcp-akcja crony *
+
+# Zapis: pełny zestaw, ale tylko na kontach STRONY_ZAPIS.
+Cmnd_Alias MCP_ZAPIS = /usr/local/libexec/mcp-akcja
+
+mcp ALL=(STRONY_ODCZYT) NOPASSWD: MCP_ODCZYT
+mcp ALL=(STRONY_ZAPIS)  NOPASSWD: MCP_ZAPIS
+
+Defaults!MCP_ODCZYT !requiretty
+Defaults!MCP_ZAPIS  !requiretty
+
+# Wpisy sudo zostają w syslogu. To jedyny ślad, którego konto mcp nie może skasować -
+# log aplikacji pisze to samo konto, które bywa celem ataku.

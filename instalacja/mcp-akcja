@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Jedyne polecenie, które serwer MCP może uruchomić jako użytkownik strony.
-# Właściciel: root. Prawa: 755. Użytkownik serwera MCP NIE może go zapisywać -
+# Właściciel: root. Prawa: 755. Konto serwera MCP NIE może go zapisywać -
 # inaczej cała reszta zabezpieczeń jest ozdobą.
 #
 #   mcp-akcja <akcja> <domena> [dodatkowy]
@@ -16,8 +16,38 @@ AKCJA=${1:-}; DOMENA=${2:-}; DODATKOWY=${3:-}
 [[ "$DOMENA" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]] \
   || { echo "Niedozwolona domena."; exit 2; }
 
-APP=$(dirname "$(find "$HOME/apps" -maxdepth 3 -name artisan -print -quit 2>/dev/null || true)" 2>/dev/null || true)
-[ -d "${APP:-}" ] || APP="$HOME/htdocs/$DOMENA"
+# Ile sekund wolno działać wdrożeniu. Dłuższe i tak ucięłoby PHP-FPM,
+# a wtedy proces zostałby sierotą - lepiej, żeby skończył się tutaj.
+LIMIT_WDROZENIA=${MCP_LIMIT_WDROZENIA:-900}
+
+# --- który katalog należy do tej domeny -------------------------------------
+# Kolejność ma znaczenie i nigdy nie zgaduje: najpierw katalog nazwany domeną,
+# potem jedyna aplikacja Laravela na koncie, na końcu htdocs. Jeśli kandydatów
+# jest kilku i żaden nie nazywa się jak domena, akcja się nie wykona.
+ustal_katalog() {
+  local k
+  # 1. katalog nazwany wprost domeną albo jej pierwszym członem
+  for k in "$HOME/apps/$DOMENA" "$HOME/apps/${DOMENA%%.*}"; do
+    [ -d "$k" ] && { echo "$k"; return 0; }
+  done
+  # 2. jedyna aplikacja Laravela na koncie
+  local -a znalezione=()
+  if [ -d "$HOME/apps" ]; then
+    while IFS= read -r -d '' k; do znalezione+=("$(dirname "$k")"); done \
+      < <(find "$HOME/apps" -maxdepth 3 -name artisan -print0 2>/dev/null)
+  fi
+  if [ "${#znalezione[@]}" -eq 1 ]; then echo "${znalezione[0]}"; return 0; fi
+  if [ "${#znalezione[@]}" -gt 1 ]; then
+    echo "Na koncie $(id -un) jest ${#znalezione[@]} aplikacji w ~/apps i żadna nie nazywa się jak $DOMENA." >&2
+    echo "Nazwij katalog aplikacji tak jak domenę - inaczej nie wiem, której dotyczy akcja." >&2
+    return 1
+  fi
+  # 3. zwykła strona pod htdocs
+  [ -d "$HOME/htdocs/$DOMENA" ] && { echo "$HOME/htdocs/$DOMENA"; return 0; }
+  echo "Nie znalazłem katalogu strony $DOMENA na koncie $(id -un)." >&2
+  return 1
+}
+APP=$(ustal_katalog) || exit 1
 
 case "$AKCJA" in
 
@@ -34,9 +64,12 @@ case "$AKCJA" in
       echo "Git:         $(git -C "$APP" describe --tags --always 2>/dev/null || echo nieznany)"
     fi
     # --resolve omija Cloudflare: pytamy nginx na tej maszynie
-    KOD=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 \
-          --resolve "$DOMENA:443:127.0.0.1" "https://$DOMENA/" 2>/dev/null || echo "brak odpowiedzi")
-    echo "HTTP:        $KOD (lokalnie, z pominięciem Cloudflare)"
+    if KOD=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 \
+             --resolve "$DOMENA:443:127.0.0.1" "https://$DOMENA/" 2>/dev/null); then
+      echo "HTTP:        $KOD (lokalnie, z pominięciem Cloudflare)"
+    else
+      echo "HTTP:        brak odpowiedzi (lokalnie, z pominięciem Cloudflare)"
+    fi
     echo "Dysk konta:  $(du -sh "$HOME" 2>/dev/null | cut -f1)"
     echo "Kopie:       $(ls -1 "$HOME/kopie-wdrozen"/przed-*.tgz 2>/dev/null | wc -l) sztuk"
     ;;
@@ -69,18 +102,26 @@ case "$AKCJA" in
     [ -x "$APP/deploy/wdroz.sh" ] || { echo "Ta strona nie ma $APP/deploy/wdroz.sh - nie jest podpięta pod wdrożenia."; exit 1; }
     if [ -n "$DODATKOWY" ]; then
       [[ "$DODATKOWY" =~ ^prod-[0-9A-Za-z._-]+$ ]] || { echo "Niedozwolony tag."; exit 2; }
-      exec "$APP/deploy/wdroz.sh" "$DODATKOWY"
+      exec timeout "$LIMIT_WDROZENIA" "$APP/deploy/wdroz.sh" "$DODATKOWY"
     fi
-    exec "$APP/deploy/wdroz.sh"
+    exec timeout "$LIMIT_WDROZENIA" "$APP/deploy/wdroz.sh"
     ;;
 
   cofnij)
     [ -x "$APP/deploy/wdroz.sh" ] || { echo "Ta strona nie ma skryptu wdrożeniowego."; exit 1; }
-    exec "$APP/deploy/wdroz.sh" --cofnij
+    exec timeout "$LIMIT_WDROZENIA" "$APP/deploy/wdroz.sh" --cofnij
     ;;
 
   purge)
-    clpctl varnish-cache:purge --purge=all
+    # Czyścimy pamięć TEJ strony, nie całego serwera. Varnish stoi lokalnie na 6081,
+    # rozpoznaje stronę po nagłówku Host.
+    KOD=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 \
+          -X PURGE -H "Host: $DOMENA" "http://127.0.0.1:6081/" 2>/dev/null || echo "000")
+    case "$KOD" in
+      200|204) echo "Pamięć podręczna $DOMENA wyczyszczona (Varnish odpowiedział $KOD)." ;;
+      000)     echo "Varnish nie odpowiada na 127.0.0.1:6081 - strona może go nie mieć włączonego."; exit 1 ;;
+      *)       echo "Varnish odrzucił czyszczenie dla $DOMENA (HTTP $KOD)."; exit 1 ;;
+    esac
     ;;
 
   *)

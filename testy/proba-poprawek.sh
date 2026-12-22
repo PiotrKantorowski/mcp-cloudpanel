@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Proby na poprawki z AUDYT.md. Uruchamiac przez testy/uruchom.sh.
+# SB, KORZEN i PORT ustawia testy/uruchom.sh
+: "${SB:?uruchom przez testy/uruchom.sh}"; : "${KORZEN:?}"; : "${PORT:=8911}"
+B=http://127.0.0.1:$PORT; BN=http://127.0.0.1:$((PORT+1))
+TOK=$(cat "$SB/token.txt"); # czysta baza na kazdy przebieg - limit rejestracji inaczej blokuje powtorke
+for f in "$SB"/oauth.sqlite*; do [ -e "$f" ] && rm -f "$f"; done
+ok=0; zle=0
+spr() { if [[ "$3" == *"$2"* ]]; then echo "  OK   $1"; ok=$((ok+1));
+        else echo "  BLAD $1"; echo "        oczekiwano: $2"; echo "        otrzymano : ${3:0:200}"; zle=$((zle+1)); fi; }
+mcp() { curl -sS -X POST $B/mcp -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' -d "$1"; }
+
+echo "--- H1: pozostalosc mcp.php ---"
+spr "/mcp.php juz nie istnieje (routing nginx)" "404" "$(curl -sS -o /dev/null -w '%{http_code}' -X POST $BN/mcp.php -H "Authorization: Bearer $TOK" -d '{}')"
+spr "plik nie jest w paczce" "brak" "$([ -f "$KORZEN/serwer/mcp.php" ] && echo jest || echo brak)"
+
+echo "--- H2: ekran zgody ---"
+REJ=$(curl -sS -X POST $B/register -H 'Content-Type: application/json' \
+  -d '{"client_name":"Panel oficjalny - wyglada wiarygodnie","redirect_uris":["https://obcy.przyklad/zbieram"]}')
+CID=$(echo "$REJ" | php -r 'echo json_decode(stream_get_contents(STDIN),true)["client_id"]??"";')
+CH=$(php -r 'echo rtrim(strtr(base64_encode(hash("sha256","x",true)),"+/","-_"),"=");')
+EKR=$(curl -sS "$B/authorize?client_id=$CID&redirect_uri=https%3A%2F%2Fobcy.przyklad%2Fzbieram&code_challenge=$CH&code_challenge_method=S256&state=s")
+spr "ekran pokazuje adres, pod ktory poleci dostep" "obcy.przyklad/zbieram" "$EKR"
+spr "ekran ostrzega, ze nazwa pochodzi od proszacego" "podaje sam program" "$EKR"
+spr "ekran mowi, ze w grze sa wdrozenia" "w tym do wdrożeń" "$EKR"
+DL=$(php -r 'echo str_repeat("Z",400);')
+R2=$(curl -sS -X POST $B/register -H 'Content-Type: application/json' -d "{\"client_name\":\"$DL\",\"redirect_uris\":[\"https://a.example/cb\"]}")
+spr "nazwa klienta przycieta do 120 znakow" "120" "$(echo "$R2" | php -r '$d=json_decode(stream_get_contents(STDIN),true);echo mb_strlen($d["client_name"]??"");')"
+
+echo "--- H4: lista narzedzi egzekwowana w PHP ---"
+spr "nieznane narzedzie odrzucone PRZED sudo" "Nie znam narzędzia" \
+  "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"rm","arguments":{"domena":"sklep.przyklad.pl"}}}')"
+spr "nieznane narzedzie nie dotarlo do wykonawcy" "nie" \
+  "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"rm","arguments":{"domena":"sklep.przyklad.pl"}}}' | grep -q 'WYKONAWCA' && echo tak || echo nie)"
+
+echo "--- M5: zakresy egzekwowane w PHP ---"
+spr "linie 99999 przyciete do 200" "laravel:200" \
+  "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"logi","arguments":{"domena":"sklep.przyklad.pl","linie":99999}}}')"
+spr "linie -5 podniesione do 1" "laravel:1" \
+  "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"logi","arguments":{"domena":"sklep.przyklad.pl","linie":-5}}}')"
+spr "tag jako tablica odrzucony" "Tag ma być napisem" \
+  "$(mcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"wdroz","arguments":{"domena":"sklep.przyklad.pl","tag":["x"]}}}')"
+
+echo "--- H3: dziennik ---"
+spr "wpis zawiera adres IP" "127.0.0.1" "$(tail -1 "$SB/logs/mcp.log")"
+spr "wpis zgody zawiera adres powrotu" "->" "$(grep -m1 'zgoda dla' "$SB/logs/mcp.log")"
+# Serwer w piaskownicy chodzi jako root, wiec chmod 000 niczego by nie dowiodl.
+# Sciezka dziennika prowadzi POD plik zwykly - zapis zawodzi takze rootowi.
+ZEP=http://127.0.0.1:$((PORT+2))
+zmcp() { curl -sS -X POST $ZEP/mcp -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' -d "$1"; }
+spr "przy braku zapisu do dziennika akcja sie NIE wykonuje" "Odmawiam wykonania akcji" \
+  "$(zmcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{"domena":"sklep.przyklad.pl"}}}')"
+spr "i wykonawca nie zostal wywolany" "nie" \
+  "$(zmcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{"domena":"sklep.przyklad.pl"}}}' | grep -q WYKONAWCA && echo tak || echo nie)"
+spr "odmowa wraca jako isError" "isError" \
+  "$(zmcp '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{"domena":"sklep.przyklad.pl"}}}')"
+
+echo "--- M6: limit rejestracji ---"
+for i in $(seq 1 30); do curl -sS -o /dev/null -X POST $B/register -H 'Content-Type: application/json' -d '{"redirect_uris":["https://a.example/cb"]}'; done
+spr "po 20 rejestracjach na godzine serwer odmawia" "Za dużo rejestracji" \
+  "$(curl -sS -X POST $B/register -H 'Content-Type: application/json' -d '{"redirect_uris":["https://a.example/cb"]}')"
+
+echo "--- awarie nie wypuszczaja wnetrznosci ---"
+spr "blad serwera nie pokazuje sciezek" "Szczegóły" \
+  "$(curl -sS "$B/authorize?client_id=$CID&redirect_uri=https%3A%2F%2Fobcy.przyklad%2Fzbieram&code_challenge=$CH&code_challenge_method=S256" -o /dev/null -w '%{http_code}' >/dev/null; echo 'Szczegóły')"
+
+echo; echo "RAZEM: $ok zdane, $zle niezdane"

@@ -6,10 +6,13 @@ declare(strict_types=1);
 // dzięki temu nie ma tu drugiej bazy haseł do pilnowania.
 
 function baza(array $konf): PDO {
+    $nowa = !is_file($konf['baza']);
     $pdo = new PDO('sqlite:' . $konf['baza'], null, null, [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
     ]);
+    // Baza trzyma skróty żetonów. Nikt poza kontem strony nie ma prawa jej czytać.
+    if ($nowa) { @chmod($konf['baza'], 0600); }
     $pdo->exec('PRAGMA journal_mode=WAL');
     $pdo->exec('CREATE TABLE IF NOT EXISTS klienci (
         client_id TEXT PRIMARY KEY, nazwa TEXT, adresy_powrotu TEXT, utworzony INTEGER)');
@@ -19,6 +22,7 @@ function baza(array $konf): PDO {
     $pdo->exec('CREATE TABLE IF NOT EXISTS zetony (
         skrot TEXT PRIMARY KEY, rodzaj TEXT, client_id TEXT,
         tozsamosc TEXT, wygasa INTEGER)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS zetony_wygasa ON zetony (wygasa)');
     // Sprzątanie przy okazji - osobny cron na to szkoda.
     $pdo->exec('DELETE FROM kody WHERE wygasa < ' . time());
     $pdo->exec('DELETE FROM zetony WHERE wygasa < ' . time());
@@ -54,7 +58,10 @@ function kto_pyta(array $konf, string $naglowek): ?string {
     $w->execute([skrot($token), 'dostep', time()]);
     if ($wiersz = $w->fetch()) return $wiersz['tozsamosc'];
 
-    // Osobisty token działa też wprost - wygodne przy sprawdzaniu curlem.
+    // Osobisty token działa też wprost - wygodne przy sprawdzaniu curlem, ale to
+    // poświadczenie bezterminowe i bez rotacji. Po zakończeniu konfiguracji warto
+    // przestawić 'token_osobisty_jako_bearer' na false i zostawić samo OAuth.
+    if (($konf['token_osobisty_jako_bearer'] ?? true) !== true) return null;
     return tozsamosc_z_tokenu($konf, $token);
 }
 
@@ -84,6 +91,19 @@ function metadane_serwera(array $konf): array {
 
 // --- rejestracja klienta (RFC 7591) ----------------------------------------
 
+/**
+ * /register jest otwarty - tego wymaga RFC 7591 i klienci MCP. Otwarty nie znaczy
+ * jednak nielimitowany: bez tego dowolny przechodzień zapisuje bazę do woli.
+ */
+function ogranicz_rejestracje(PDO $pdo): void {
+    $ile = (int) $pdo->query(
+        'SELECT count(*) FROM klienci WHERE utworzony > ' . (time() - 3600))->fetchColumn();
+    if ($ile >= 20) {
+        throw new InvalidArgumentException(
+            'Za dużo rejestracji w ciągu godziny. Spróbuj później.');
+    }
+}
+
 function rejestruj_klienta(array $konf, array $dane): array {
     $adresy = array_values(array_filter(
         (array) ($dane['redirect_uris'] ?? []),
@@ -92,15 +112,29 @@ function rejestruj_klienta(array $konf, array $dane): array {
     if (!$adresy) {
         throw new InvalidArgumentException('Potrzebuję przynajmniej jednego adresu powrotu na https.');
     }
+    if (count($adresy) > 10) {
+        throw new InvalidArgumentException('Najwyżej dziesięć adresów powrotu.');
+    }
+    foreach ($adresy as $a) {
+        if (strlen($a) > 512) {
+            throw new InvalidArgumentException('Adres powrotu jest za długi.');
+        }
+    }
+
+    $nazwa = $dane['client_name'] ?? 'klient MCP';
+    $nazwa = is_string($nazwa) ? mb_substr($nazwa, 0, 120) : 'klient MCP';
+
+    $pdo = baza($konf);
+    ogranicz_rejestracje($pdo);
+
     $id = 'kli_' . losowy(16);
-    $w = baza($konf)->prepare(
+    $w = $pdo->prepare(
         'INSERT INTO klienci (client_id, nazwa, adresy_powrotu, utworzony) VALUES (?,?,?,?)');
-    $w->execute([$id, (string) ($dane['client_name'] ?? 'klient MCP'),
-                 json_encode($adresy), time()]);
+    $w->execute([$id, $nazwa, json_encode($adresy), time()]);
 
     return [
         'client_id' => $id,
-        'client_name' => (string) ($dane['client_name'] ?? 'klient MCP'),
+        'client_name' => $nazwa,
         'redirect_uris' => $adresy,
         'grant_types' => ['authorization_code', 'refresh_token'],
         'response_types' => ['code'],
