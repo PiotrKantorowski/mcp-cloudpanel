@@ -226,6 +226,8 @@ unieważnienia pojedynczej sesji, więc po zakończeniu konfiguracji warto przes
 1. `serwer/konfiguracja.php`: `'zapis' => true` przy jej domenie. Można też
    `instalacja/wlacz-zapis.sh <domena>` — robi kopię pliku, sprawdza składnię i cofa
    zmianę, gdyby plik przestał się parsować. Warianty: `... <domena> zapis` i `... <domena> logi`.
+   `instalacja/wlacz-zapis.sh --stan` pokazuje tabelę wszystkich stron z ich flagami
+   i niczego nie zmienia.
 2. `/etc/sudoers.d/mcp`: dopisz konto do `Runas_Alias STRONY_ZAPIS`, potem `sudo visudo -c`.
 3. Aplikacja musi mieć `deploy/wdroz.sh` — bez niego `wdroz` powie, że strona nie jest podpięta.
 4. Osoba, która ma tam wdrażać, potrzebuje `"zapis": true` we własnym wpisie w pliku

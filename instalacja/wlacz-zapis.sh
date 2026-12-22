@@ -5,6 +5,7 @@
 #   ./wlacz-zapis.sh sklep.przyklad.pl            # zapis + logi
 #   ./wlacz-zapis.sh sklep.przyklad.pl zapis      # sam zapis
 #   ./wlacz-zapis.sh sklep.przyklad.pl logi       # same logi
+#   ./wlacz-zapis.sh --stan                       # tylko pokaz, nic nie zmieniaj
 #
 # Robi kopię przed zmianą i cofa ją, gdyby plik przestał być poprawnym PHP.
 set -eu
@@ -13,8 +14,26 @@ KONF=${KONF:-$HOME/apps/serwer-mcp/serwer/konfiguracja.php}
 DOMENA=${1:-}
 CO=${2:-oba}
 
-[ -n "$DOMENA" ] || { echo "Podaj domenę, np. sklep.przyklad.pl" >&2; exit 2; }
-[ -f "$KONF" ]   || { echo "Nie ma pliku $KONF. Ustaw KONF=/sciezka/do/konfiguracja.php" >&2; exit 2; }
+[ -f "$KONF" ] || { echo "Nie ma pliku $KONF. Ustaw KONF=/sciezka/do/konfiguracja.php" >&2; exit 2; }
+
+# Podglad bez zmieniania czegokolwiek. Osobny tryb, bo to samo przez grep w jednej
+# linii polecenia przez ssh konczy sie walka z cudzyslowami.
+if [ "${DOMENA:-}" = "--stan" ]; then
+  php -r '
+  $k = require $argv[1];
+  printf("%-44s %-7s %-6s %s\n", "STRONA", "ZAPIS", "LOGI", "KONTO");
+  $z = 0; $l = 0;
+  foreach ($k["strony"] as $d => $s) {
+      $zz = !empty($s["zapis"]); $ll = !empty($s["logi"]);
+      $z += $zz; $l += $ll;
+      printf("%-44s %-7s %-6s %s\n", $d, $zz ? "tak" : "nie", $ll ? "tak" : "nie", $s["uzytkownik"]);
+  }
+  printf("\nStron: %d, z zapisem: %d, z logami: %d\n", count($k["strony"]), $z, $l);
+  ' "$KONF"
+  exit 0
+fi
+
+[ -n "$DOMENA" ] || { echo "Podaj domenę, np. sklep.przyklad.pl, albo --stan" >&2; exit 2; }
 
 # Kopia NIE może leżeć obok konfiguracji: katalog serwer/ jest katalogiem strony,
 # a nazwa z końcówką .przed-... nie jest PHP, więc nginx oddałby ją jako zwykły tekst
