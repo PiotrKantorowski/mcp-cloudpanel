@@ -176,11 +176,79 @@ testy/uruchom.sh
 
 Buduje piaskownicę w katalogu tymczasowym: serwer PHP na pętli zwrotnej, atrapa `sudo`
 i atrapa wykonawcy, własny plik tokenów. Przechodzi przez pełny przepływ OAuth, protokół
-MCP i przypadki brzegowe — 47 prób. Niczego nie instaluje i niczego nie dotyka poza
+MCP i przypadki brzegowe — 55 prób. Niczego nie instaluje i niczego nie dotyka poza
 własnym katalogiem tymczasowym.
+
+### Sprawdzenie działającego wdrożenia
+
+```bash
+testy/sprawdz-wdrozenie.sh https://mcp.przyklad.pl [token-osobisty]
+```
+
+To co innego niż `uruchom.sh`: odpytuje serwer, który już stoi, i przy każdej usterce
+mówi, co z nią zrobić, zamiast podawać sam kod odpowiedzi. Rozpoznaje blokadę WAF-u
+(403 od Cloudflare, nie od serwera), nginx gubiący nagłówek `Authorization`, bazę,
+której PHP nie może otworzyć, oraz filtrowanie po `User-Agent` — to ostatnie przez
+wysłanie tego samego żądania dwa razy, raz jako zwykły klient i raz jako przeglądarka.
+Zakłada jedną rejestrację próbną, która kasuje się sama po dobie.
+
+Bez tokenu sprawdza wszystko do granicy uwierzytelnienia. Z tokenem wykonuje też
+`initialize` i `tools/list`, czyli dokładnie to, co zrobi klient MCP.
 
 Prób uprawnień (`sudo -l`, odmowy dla kont spoza list) skrypt nie uruchamia, bo wymagają
 roota i prawdziwego `/etc/sudoers.d`. Opis w [AUDYT.md](AUDYT.md).
+
+## Za Cloudflare (albo innym WAF-em)
+
+Jeśli domena serwera MCP chodzi przez Cloudflare, sprawdź to zanim zaczniesz szukać
+błędu w kodzie. Typowy objaw jest mylący: metadane OAuth odpowiadają poprawnie, bo to
+zwykłe GET-y, a `POST /register` wraca z 403 i stroną Cloudflare. Wygląda to jak brak
+obsługi rejestracji klientów, choć serwer w ogóle nie dostaje tego żądania.
+
+Rozpoznasz to po nagłówku `Server: cloudflare` przy odpowiedzi 403 i po tym, że w ciele
+jest strona „Sorry, you have been blocked" zamiast JSON-a. `testy/sprawdz-wdrozenie.sh`
+nazywa ten przypadek wprost.
+
+Przyczynę ustalisz w panelu: **Security → Events**, wyszukaj Ray ID z odpowiedzi.
+Wpis pokaże, która usługa i która reguła się dopasowała. Dalej zależy to od wyniku:
+
+| co się dopasowało | co zrobić |
+|---|---|
+| Custom rule | dopisz host albo ścieżki `/register` i `/token` do wyjątków tej reguły |
+| Managed rules | nowa reguła `Skip → All managed rules` zawężona do hosta |
+| Bot Fight Mode (Free) | nie da się zwolnić pojedynczego hosta — trzeba wyłączyć albo przejść na Super Bot Fight Mode |
+
+Uwaga na kolejność: akcja `Skip → All managed rules` **nie** pomija Custom rules. Jeśli
+zablokowała Cię reguła własna, osobna reguła ze Skipem nic nie da i trzeba edytować tę,
+która się dopasowała.
+
+Ścieżki do zwolnienia to komplet: `/mcp`, `/register`, `/token`, `/authorize`
+i `/.well-known/`. Pominięcie `/register` i `/token` daje dokładnie ten mylący objaw
+opisany wyżej.
+
+### Gdy wyrażenie nie mieści się w limicie znaków
+
+Plan Free daje 4000 znaków na wyrażenie i przy kilkunastu wyjątkach łatwo to przekroczyć.
+Nie skracaj tego przez poszerzanie dopasowań — zamiana `starts_with(http.host, "api.")`
+na `starts_with(http.host, "api")` mieści się w limicie, ale cicho zwalnia z ochrony
+każdy przyszły host zaczynający się od „api".
+
+Zamiast tego użyj składni zbiorów. Łańcuch porównań:
+
+```
+http.host eq "a.przyklad.pl" or http.host eq "b.przyklad.pl" or http.host eq "c.przyklad.pl"
+```
+
+zapisuje się krócej jako:
+
+```
+http.host in {"a.przyklad.pl" "b.przyklad.pl" "c.przyklad.pl"}
+```
+
+Oszczędza to około 14 znaków na każdym dokładnym dopasowaniu, czyli ponad 200 znaków
+przy szesnastu hostach. Działa tylko dla dopasowań dokładnych — prefiksy nadal wymagają
+`starts_with`. Operator wyrażeń regularnych `matches`, który skróciłby i prefiksy, jest
+zastrzeżony dla planu Business i wyżej.
 
 ## Co wiadomo, że jest do zrobienia
 
