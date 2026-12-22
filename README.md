@@ -116,6 +116,18 @@ instalacja/dodaj-token.sh "Imię" odczyt
 Tryby: `pelne`, `wdrozenia` (zapis i logi), `logi`, `odczyt`. Trzeci argument zawęża do
 wskazanych domen po przecinku; pominięty znaczy wszystkie z konfiguracji.
 
+Gdy token ma w ogóle nie przechodzić przez ręce administratora, ta osoba generuje go
+u siebie i przysyła sam skrót SHA-256:
+
+```bash
+SKROT=<64 znaki hex> instalacja/dodaj-token.sh "Imię" wdrozenia sklep.przyklad.pl
+```
+
+Skrót to jedyne, co i tak trafia na dysk, więc nic się przez to nie traci. Skrypt
+odrzuca ciąg, który nie jest 64 znakami szesnastkowymi, i taki, który już w pliku jest.
+Jeśli ta osoba przyśle zły skrót, zobaczy przy logowaniu „Ten token nie jest mi znany" —
+wtedy wpis się usuwa i powtarza z poprawnym.
+
 Kto ma dziś dostęp i na jakich prawach:
 
 ```bash

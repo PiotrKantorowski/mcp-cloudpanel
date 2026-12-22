@@ -7,6 +7,10 @@
 #   ./dodaj-token.sh "Jan Kowalski" wdrozenia sklep.przyklad.pl
 #   ./dodaj-token.sh "Jan Kowalski" odczyt sklep.przyklad.pl,blog.przyklad.pl
 #
+# Gdy token ma nie przechodzic przez Twoje rece: ta osoba generuje go u siebie,
+# przysyla sam skrot SHA-256, a Ty dopisujesz wpis bez znajomosci tokenu:
+#   SKROT=<64 znaki hex> ./dodaj-token.sh "Jan Kowalski" wdrozenia sklep.przyklad.pl
+#
 # Tryby: pelne | odczyt | wdrozenia (zapis + logi) | logi (same logi)
 # Lista stron pominięta = wszystkie z konfiguracji.
 set -eu
@@ -24,10 +28,23 @@ else
   echo '{}' > "$PLIK"; chmod 600 "$PLIK"
 fi
 
-TOKEN=$(openssl rand -base64 48 | tr -dc A-Za-z0-9 | head -c 40)
+# SKROT podany z zewnatrz: token wygenerowala ta osoba u siebie i nigdy go tu nie ma.
+WLASNY_SKROT=${SKROT:-}
+if [ -n "$WLASNY_SKROT" ]; then
+  WLASNY_SKROT=$(printf '%s' "$WLASNY_SKROT" | tr 'A-F' 'a-f')
+  case "$WLASNY_SKROT" in
+    *[!0-9a-f]* | "") echo "SKROT ma byc 64 znakami szesnastkowymi. Dostalem cos innego." >&2; exit 2 ;;
+  esac
+  [ "${#WLASNY_SKROT}" -eq 64 ] || {
+    echo "SKROT ma miec 64 znaki, ma ${#WLASNY_SKROT}. To nie jest SHA-256." >&2; exit 2; }
+  TOKEN=""
+else
+  TOKEN=$(openssl rand -base64 48 | tr -dc A-Za-z0-9 | head -c 40)
+fi
 
 php -r '
-$plik = $argv[1]; $nazwa = $argv[2]; $tryb = $argv[3]; $strony = $argv[4]; $token = $argv[5];
+$plik = $argv[1]; $nazwa = $argv[2]; $tryb = $argv[3]; $strony = $argv[4];
+$token = $argv[5]; $wlasny = $argv[6] ?? "";
 
 $d = json_decode((string) @file_get_contents($plik), true);
 if (!is_array($d)) { fwrite(STDERR, "Plik tokenow nie jest poprawnym JSON-em. Nic nie zmieniam.\n"); exit(3); }
@@ -52,7 +69,11 @@ if ($prawa === "zly-tryb") {
     exit(5);
 }
 
-$klucz = hash("sha256", $token);
+$klucz = $wlasny !== "" ? $wlasny : hash("sha256", $token);
+if (isset($d[$klucz])) {
+    fwrite(STDERR, "Ten skrot juz jest w pliku - ta osoba ma juz dostep pod inna nazwa.\n");
+    exit(6);
+}
 if ($prawa === null && $strony === "") {
     $d[$klucz] = $nazwa;                       // stary, najprostszy zapis
 } else {
@@ -64,10 +85,15 @@ if ($prawa === null && $strony === "") {
 file_put_contents($plik, json_encode($d, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
 chmod($plik, 0600);
 echo "Dopisano: $nazwa (tryb: $tryb" . ($strony !== "" ? ", strony: $strony" : ", wszystkie strony") . ")\n";
-' "$PLIK" "$NAZWA" "$TRYB" "$STRONY" "$TOKEN"
+' "$PLIK" "$NAZWA" "$TRYB" "$STRONY" "$TOKEN" "$WLASNY_SKROT"
 
 echo
-echo "TOKEN (widoczny tylko teraz, zapisz w menedzerze hasel):"
-echo "  $TOKEN"
+if [ -n "$WLASNY_SKROT" ]; then
+  echo "Token zostal u tej osoby - tutaj go nie ma i nie da sie go odtworzyc."
+  echo "Jesli logowanie odbije sie komunikatem o nieznanym tokenie, przyslala zly skrot."
+else
+  echo "TOKEN (widoczny tylko teraz, zapisz w menedzerze hasel):"
+  echo "  $TOKEN"
+fi
 echo
-echo "Odebranie dostepu: usun wpis o tej nazwie z $PLIK"
+echo "Odebranie dostepu: ./usun-token.sh \"$NAZWA\""
