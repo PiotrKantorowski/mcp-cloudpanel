@@ -227,7 +227,10 @@ unieważnienia pojedynczej sesji, więc po zakończeniu konfiguracji warto przes
    `instalacja/wlacz-zapis.sh <domena>` — robi kopię pliku, sprawdza składnię i cofa
    zmianę, gdyby plik przestał się parsować. Warianty: `... <domena> zapis` i `... <domena> logi`.
    `instalacja/wlacz-zapis.sh --stan` pokazuje tabelę wszystkich stron z ich flagami
-   i niczego nie zmienia.
+   i niczego nie zmienia. Odwrotnie: `bez-zapisu`, `bez-logow`, `bez-niczego`.
+
+   Uwaga na tryb domyślny: `wlacz-zapis.sh <domena>` bez trzeciego argumentu włącza
+   **obie** flagi, razem z logami. Jeśli chodzi tylko o wdrożenia, dopisz `zapis`.
 2. `/etc/sudoers.d/mcp`: dopisz konto do `Runas_Alias STRONY_ZAPIS`, potem `sudo visudo -c`.
 3. Aplikacja musi mieć `deploy/wdroz.sh` — bez niego `wdroz` powie, że strona nie jest podpięta.
 4. Osoba, która ma tam wdrażać, potrzebuje `"zapis": true` we własnym wpisie w pliku

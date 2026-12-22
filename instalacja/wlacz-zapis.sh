@@ -7,6 +7,11 @@
 #   ./wlacz-zapis.sh sklep.przyklad.pl logi       # same logi
 #   ./wlacz-zapis.sh --stan                       # tylko pokaz, nic nie zmieniaj
 #
+# Wylaczanie - te same tryby z przedrostkiem:
+#   ./wlacz-zapis.sh sklep.przyklad.pl bez-zapisu
+#   ./wlacz-zapis.sh sklep.przyklad.pl bez-logow
+#   ./wlacz-zapis.sh sklep.przyklad.pl bez-niczego
+#
 # Robi kopię przed zmianą i cofa ją, gdyby plik przestał być poprawnym PHP.
 set -eu
 
@@ -43,7 +48,6 @@ mkdir -p "$KATALOG_KOPII"
 chmod 700 "$KATALOG_KOPII"
 KOPIA="$KATALOG_KOPII/konfiguracja.php.przed-$(date +%Y%m%d-%H%M%S)"
 cp -p "$KONF" "$KOPIA"
-echo "Kopia: $KOPIA"
 
 php -r '
 $plik = $argv[1]; $domena = $argv[2]; $co = $argv[3];
@@ -54,25 +58,44 @@ if (!preg_match("/\x27" . $d . "\x27\s*=>\s*\[/", $s)) {
     fwrite(STDERR, "Nie znalazlem domeny $domena w konfiguracji.\n");
     exit(3);
 }
-$zmian = 0;
-if ($co === "zapis" || $co === "oba") {
-    $s = preg_replace("/(\x27" . $d . "\x27[^\]]*?)\x27zapis\x27\s*=>\s*false/",
-                      "$1\x27zapis\x27 => true", $s, 1, $n);
-    $zmian += $n;
+$znane = ["zapis", "logi", "oba", "bez-zapisu", "bez-logow", "bez-niczego"];
+if (!in_array($co, $znane, true)) {
+    fwrite(STDERR, "Nieznany tryb \"$co\". Uzyj: " . implode(", ", $znane) . ".\n");
+    exit(6);
 }
-if ($co === "logi" || $co === "oba") {
-    if (preg_match("/\x27" . $d . "\x27[^\]]*?\x27logi\x27\s*=>\s*false/", $s)) {
-        $s = preg_replace("/(\x27" . $d . "\x27[^\]]*?)\x27logi\x27\s*=>\s*false/",
-                          "$1\x27logi\x27 => true", $s, 1, $n);
+$wlacz = !str_starts_with($co, "bez-");
+$cel   = $wlacz ? "true" : "false";
+$zrodlo = $wlacz ? "false" : "true";
+$rusz = match ($co) {
+    "zapis", "bez-zapisu"  => ["zapis"],
+    "logi",  "bez-logow"   => ["logi"],
+    default                => ["zapis", "logi"],
+};
+
+$zmian = 0;
+foreach ($rusz as $klucz) {
+    if (preg_match("/\x27" . $d . "\x27[^\]]*?\x27" . $klucz . "\x27\s*=>\s*" . $zrodlo . "/", $s)) {
+        $s = preg_replace("/(\x27" . $d . "\x27[^\]]*?)\x27" . $klucz . "\x27\s*=>\s*" . $zrodlo . "/",
+                          "$1\x27" . $klucz . "\x27 => " . $cel, $s, 1, $n);
         $zmian += $n;
-    } elseif (!preg_match("/\x27" . $d . "\x27[^\]]*?\x27logi\x27/", $s)) {
-        $s = preg_replace("/(\x27" . $d . "\x27[^\]]*?)\]/", "$1, \x27logi\x27 => true]", $s, 1, $n);
-        $zmian += $n;
+    } elseif (!preg_match("/\x27" . $d . "\x27[^\]]*?\x27" . $klucz . "\x27/", $s)) {
+        // klucza w ogole nie ma - dopisujemy tylko wtedy, gdy wlaczamy
+        if ($wlacz) {
+            $s = preg_replace("/(\x27" . $d . "\x27[^\]]*?)\]/",
+                              "$1, \x27" . $klucz . "\x27 => true]", $s, 1, $n);
+            $zmian += $n;
+        }
     }
 }
 file_put_contents($plik, $s);
 echo "Zmian w pliku: $zmian\n";
 ' "$KONF" "$DOMENA" "$CO"
+
+if cmp -s "$KONF" "$KOPIA"; then
+  rm -f "$KOPIA"                      # nic sie nie zmienilo - kopia tylko by smiecila
+else
+  echo "Kopia przed zmiana: $KOPIA"
+fi
 
 if ! php -l "$KONF" > /dev/null 2>&1; then
   cp -p "$KOPIA" "$KONF"
