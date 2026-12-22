@@ -63,8 +63,9 @@ case "$AKCJA" in
     if [ -d "$APP/.git" ]; then
       echo "Git:         $(git -C "$APP" describe --tags --always 2>/dev/null || echo nieznany)"
     fi
-    # --resolve omija Cloudflare: pytamy nginx na tej maszynie
-    if KOD=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 15 \
+    # --resolve omija Cloudflare: pytamy nginx na tej maszynie. -k, bo certyfikat Cloudflare Origin
+    # nie jest tu zaufany - bez tego działająca strona wyglądałaby na martwą.
+    if KOD=$(curl -ksS -o /dev/null -w '%{http_code}' --max-time 15 \
              --resolve "$DOMENA:443:127.0.0.1" "https://$DOMENA/" 2>/dev/null); then
       echo "HTTP:        $KOD (lokalnie, z pominięciem Cloudflare)"
     else
@@ -79,7 +80,7 @@ case "$AKCJA" in
     [[ "$LINIE" =~ ^[0-9]+$ ]] && [ "$LINIE" -ge 1 ] && [ "$LINIE" -le 200 ] || LINIE=50
     case "$RODZAJ" in
       laravel)    PLIK=$(ls -t "$APP"/storage/logs/laravel*.log 2>/dev/null | head -1 || true) ;;
-      nginx)      PLIK=$(ls -t "$HOME"/logs/nginx/*error*.log "$HOME"/logs/nginx/*.log 2>/dev/null | head -1 || true) ;;
+      nginx)      PLIK=$(ls -t "$HOME"/logs/nginx/*error*.log 2>/dev/null | head -1 || true) ;;
       php)        PLIK="$HOME/logs/php/error.log" ;;
       wdrozenia)  PLIK="$HOME/logs/wdrozenia.log" ;;
       *)          echo "Nieznany rodzaj logu."; exit 2 ;;
