@@ -116,6 +116,18 @@ instalacja/dodaj-token.sh "Imię" odczyt
 Tryby: `pelne`, `wdrozenia` (zapis i logi), `logi`, `odczyt`. Trzeci argument zawęża do
 wskazanych domen po przecinku; pominięty znaczy wszystkie z konfiguracji.
 
+Kto ma dziś dostęp i na jakich prawach:
+
+```bash
+instalacja/usun-token.sh --lista
+instalacja/usun-token.sh "Imię"        # odebranie dostępu
+```
+
+Token widać **raz**, przy zakładaniu. Jeśli trafi gdzieś, gdzie trafić nie miał — do
+historii powłoki, na czat, do zgłoszenia — wymienia się go przez usunięcie wpisu
+i założenie nowego. Samego tokenu nie da się odzyskać ani odczytać z serwera, bo na
+dysku leży wyłącznie jego skrót.
+
 #### Co komu wolno
 
 Wpis może być samą nazwą albo tablicą, która zawęża uprawnienia tej osoby:
