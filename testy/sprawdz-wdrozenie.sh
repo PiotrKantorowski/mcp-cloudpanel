@@ -128,7 +128,30 @@ fi
                || czerwone "/mcp bez zetonu zwraca $K zamiast 401"
 
 echo
-echo "--- 4. rozmowa MCP ---"
+echo "--- 4. nic zbednego w katalogu strony ---"
+
+# Katalog serwer/ jest katalogiem strony. Plik, ktory nie konczy sie na .php, nie
+# przechodzi przez PHP - nginx odda go jako zwykly tekst. Kopia konfiguracji nazwana
+# konfiguracja.php.bak albo .przed-... wystawia mape stron, nazwy kont systemowych
+# i sciezki do pliku tokenow oraz bazy.
+ZNALEZIONE=""
+for N in konfiguracja.php.bak konfiguracja.php.save konfiguracja.php.old konfiguracja.php.orig \
+         konfiguracja.php~ konfiguracja.txt tokeny.json tokeny.przyklad.json .env; do
+  K=$(kod "$TMP/wyciek" "$ADRES/$N")
+  if [ "$K" = 200 ] && grep -qE "uzytkownik|wykonawca|plik_tokenow|=>" "$TMP/wyciek" 2>/dev/null; then
+    ZNALEZIONE="$ZNALEZIONE $N"
+  fi
+done
+if [ -n "$ZNALEZIONE" ]; then
+  czerwone "katalog strony wydaje pliki, ktorych nie powinien:$ZNALEZIONE"
+  rada "Skasuj je z katalogu strony. Kopie konfiguracji trzymaj POZA nim - plik bez"
+  rada "koncowki .php nie idzie przez PHP, wiec nginx oddaje jego tresc wprost."
+else
+  zielone "typowe kopie i pliki pomocnicze nie sa wystawione"
+fi
+
+echo
+echo "--- 5. rozmowa MCP ---"
 if [ -z "$TOKEN" ]; then
   zolte "pominieto - podaj token osobisty jako drugi argument, zeby sprawdzic tez to"
 else

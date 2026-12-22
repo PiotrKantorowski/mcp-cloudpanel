@@ -148,7 +148,7 @@ Stare pliki tokenów działają bez zmian.
 
 Narzędzie, do którego osoba nie ma ani jednej strony, znika z jej listy. Strona spoza jej
 uprawnień odpowiada tak samo jak nieistniejąca, żeby sama odmowa nie zdradzała, że taka
-strona na serwerze jest. Pełny przykład: [`serwer/tokeny.przyklad.json`](serwer/tokeny.przyklad.json).
+strona na serwerze jest. Pełny przykład: [`instalacja/tokeny.przyklad.json`](instalacja/tokeny.przyklad.json).
 
 ### 4. Nagłówek Authorization przez nginx
 

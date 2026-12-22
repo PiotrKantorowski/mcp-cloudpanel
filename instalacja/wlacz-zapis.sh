@@ -16,7 +16,13 @@ CO=${2:-oba}
 [ -n "$DOMENA" ] || { echo "Podaj domenę, np. sklep.przyklad.pl" >&2; exit 2; }
 [ -f "$KONF" ]   || { echo "Nie ma pliku $KONF. Ustaw KONF=/sciezka/do/konfiguracja.php" >&2; exit 2; }
 
-KOPIA="$KONF.przed-$(date +%Y%m%d-%H%M%S)"
+# Kopia NIE może leżeć obok konfiguracji: katalog serwer/ jest katalogiem strony,
+# a nazwa z końcówką .przed-... nie jest PHP, więc nginx oddałby ją jako zwykły tekst
+# razem z mapą stron, nazwami kont i ścieżką do pliku tokenów.
+KATALOG_KOPII=${KATALOG_KOPII:-$HOME/kopie-konfiguracji}
+mkdir -p "$KATALOG_KOPII"
+chmod 700 "$KATALOG_KOPII"
+KOPIA="$KATALOG_KOPII/konfiguracja.php.przed-$(date +%Y%m%d-%H%M%S)"
 cp -p "$KONF" "$KOPIA"
 echo "Kopia: $KOPIA"
 
