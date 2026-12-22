@@ -1,0 +1,197 @@
+<?php
+declare(strict_types=1);
+
+// OAuth 2.1 dla klientów MCP: odkrywanie, rejestracja klienta, kod autoryzacyjny
+// z PKCE, odświeżanie. Tożsamość potwierdza się osobistym tokenem z ~/tokeny.json -
+// dzięki temu nie ma tu drugiej bazy haseł do pilnowania.
+
+function baza(array $konf): PDO {
+    $pdo = new PDO('sqlite:' . $konf['baza'], null, null, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+    $pdo->exec('PRAGMA journal_mode=WAL');
+    $pdo->exec('CREATE TABLE IF NOT EXISTS klienci (
+        client_id TEXT PRIMARY KEY, nazwa TEXT, adresy_powrotu TEXT, utworzony INTEGER)');
+    $pdo->exec('CREATE TABLE IF NOT EXISTS kody (
+        skrot TEXT PRIMARY KEY, client_id TEXT, adres_powrotu TEXT,
+        wyzwanie TEXT, tozsamosc TEXT, wygasa INTEGER)');
+    $pdo->exec('CREATE TABLE IF NOT EXISTS zetony (
+        skrot TEXT PRIMARY KEY, rodzaj TEXT, client_id TEXT,
+        tozsamosc TEXT, wygasa INTEGER)');
+    // Sprzątanie przy okazji - osobny cron na to szkoda.
+    $pdo->exec('DELETE FROM kody WHERE wygasa < ' . time());
+    $pdo->exec('DELETE FROM zetony WHERE wygasa < ' . time());
+    return $pdo;
+}
+
+function losowy(int $bajtow = 32): string {
+    return rtrim(strtr(base64_encode(random_bytes($bajtow)), '+/', '-_'), '=');
+}
+
+function skrot(string $s): string { return hash('sha256', $s); }
+
+function adres_bazowy(array $konf): string { return rtrim($konf['adres'], '/'); }
+
+/** Czy ten osobisty token kogoś oznacza? Zwraca opis albo null. */
+function tozsamosc_z_tokenu(array $konf, string $token): ?string {
+    if ($token === '' || !is_readable($konf['plik_tokenow'])) return null;
+    $lista = json_decode((string) file_get_contents($konf['plik_tokenow']), true) ?: [];
+    $szukany = skrot($token);
+    foreach ($lista as $s => $opis) {
+        if (hash_equals((string) $s, $szukany)) return (string) $opis;
+    }
+    return null;
+}
+
+/** Kto stoi za tym nagłówkiem Authorization? Przyjmuje zeton OAuth albo osobisty token. */
+function kto_pyta(array $konf, string $naglowek): ?string {
+    if (!preg_match('/^Bearer\s+(\S+)$/i', $naglowek, $m)) return null;
+    $token = $m[1];
+
+    $w = baza($konf)->prepare(
+        'SELECT tozsamosc FROM zetony WHERE skrot = ? AND rodzaj = ? AND wygasa > ?');
+    $w->execute([skrot($token), 'dostep', time()]);
+    if ($wiersz = $w->fetch()) return $wiersz['tozsamosc'];
+
+    // Osobisty token działa też wprost - wygodne przy sprawdzaniu curlem.
+    return tozsamosc_z_tokenu($konf, $token);
+}
+
+// --- odkrywanie -------------------------------------------------------------
+
+function metadane_zasobu(array $konf): array {
+    return [
+        'resource' => adres_bazowy($konf) . '/mcp',
+        'authorization_servers' => [adres_bazowy($konf)],
+        'bearer_methods_supported' => ['header'],
+    ];
+}
+
+function metadane_serwera(array $konf): array {
+    $b = adres_bazowy($konf);
+    return [
+        'issuer' => $b,
+        'authorization_endpoint' => "$b/authorize",
+        'token_endpoint' => "$b/token",
+        'registration_endpoint' => "$b/register",
+        'response_types_supported' => ['code'],
+        'grant_types_supported' => ['authorization_code', 'refresh_token'],
+        'code_challenge_methods_supported' => ['S256'],
+        'token_endpoint_auth_methods_supported' => ['none'],
+    ];
+}
+
+// --- rejestracja klienta (RFC 7591) ----------------------------------------
+
+function rejestruj_klienta(array $konf, array $dane): array {
+    $adresy = array_values(array_filter(
+        (array) ($dane['redirect_uris'] ?? []),
+        fn($a) => is_string($a) && preg_match('#^https://#i', $a)
+    ));
+    if (!$adresy) {
+        throw new InvalidArgumentException('Potrzebuję przynajmniej jednego adresu powrotu na https.');
+    }
+    $id = 'kli_' . losowy(16);
+    $w = baza($konf)->prepare(
+        'INSERT INTO klienci (client_id, nazwa, adresy_powrotu, utworzony) VALUES (?,?,?,?)');
+    $w->execute([$id, (string) ($dane['client_name'] ?? 'klient MCP'),
+                 json_encode($adresy), time()]);
+
+    return [
+        'client_id' => $id,
+        'client_name' => (string) ($dane['client_name'] ?? 'klient MCP'),
+        'redirect_uris' => $adresy,
+        'grant_types' => ['authorization_code', 'refresh_token'],
+        'response_types' => ['code'],
+        'token_endpoint_auth_method' => 'none',
+    ];
+}
+
+// --- zgoda ------------------------------------------------------------------
+
+function sprawdz_wniosek(array $konf, array $q): array {
+    $id = (string) ($q['client_id'] ?? '');
+    $w = baza($konf)->prepare('SELECT * FROM klienci WHERE client_id = ?');
+    $w->execute([$id]);
+    $klient = $w->fetch();
+    if (!$klient) throw new InvalidArgumentException('Nie znam tego klienta.');
+
+    $powrot = (string) ($q['redirect_uri'] ?? '');
+    $dozwolone = json_decode($klient['adresy_powrotu'], true) ?: [];
+    // Porównanie dokładne - dopasowanie po przedrostku to klasyczna dziura.
+    if (!in_array($powrot, $dozwolone, true)) {
+        throw new InvalidArgumentException('Adres powrotu nie zgadza się z tym, co klient zarejestrował.');
+    }
+    if (($q['code_challenge_method'] ?? '') !== 'S256' || ($q['code_challenge'] ?? '') === '') {
+        throw new InvalidArgumentException('Wymagam PKCE z metodą S256.');
+    }
+    return ['klient' => $klient, 'powrot' => $powrot,
+            'wyzwanie' => (string) $q['code_challenge'],
+            'stan' => (string) ($q['state'] ?? '')];
+}
+
+function wydaj_kod(array $konf, array $wniosek, string $tozsamosc): string {
+    $kod = losowy(32);
+    $w = baza($konf)->prepare('INSERT INTO kody
+        (skrot, client_id, adres_powrotu, wyzwanie, tozsamosc, wygasa) VALUES (?,?,?,?,?,?)');
+    $w->execute([skrot($kod), $wniosek['klient']['client_id'], $wniosek['powrot'],
+                 $wniosek['wyzwanie'], $tozsamosc, time() + 300]);
+    return $kod;
+}
+
+// --- wymiana na żetony ------------------------------------------------------
+
+function wydaj_zetony(array $konf, string $clientId, string $tozsamosc): array {
+    $pdo = baza($konf);
+    $dostep = losowy(32);
+    $odswiezenie = losowy(32);
+    $w = $pdo->prepare('INSERT INTO zetony (skrot, rodzaj, client_id, tozsamosc, wygasa) VALUES (?,?,?,?,?)');
+    $w->execute([skrot($dostep), 'dostep', $clientId, $tozsamosc, time() + 3600]);
+    $w->execute([skrot($odswiezenie), 'odswiezenie', $clientId, $tozsamosc, time() + 2592000]);
+    return ['access_token' => $dostep, 'token_type' => 'Bearer', 'expires_in' => 3600,
+            'refresh_token' => $odswiezenie];
+}
+
+function wymien(array $konf, array $post): array {
+    $pdo = baza($konf);
+    $clientId = (string) ($post['client_id'] ?? '');
+
+    if (($post['grant_type'] ?? '') === 'authorization_code') {
+        $w = $pdo->prepare('SELECT * FROM kody WHERE skrot = ? AND wygasa > ?');
+        $w->execute([skrot((string) ($post['code'] ?? '')), time()]);
+        $kod = $w->fetch();
+        if (!$kod) throw new InvalidArgumentException('Kod nieznany albo przeterminowany.');
+        // Kod jest jednorazowy niezależnie od tego, czy wymiana się uda.
+        $pdo->prepare('DELETE FROM kody WHERE skrot = ?')->execute([$kod['skrot']]);
+
+        if (!hash_equals($kod['client_id'], $clientId)) {
+            throw new InvalidArgumentException('Kod należy do innego klienta.');
+        }
+        if (!hash_equals($kod['adres_powrotu'], (string) ($post['redirect_uri'] ?? ''))) {
+            throw new InvalidArgumentException('Adres powrotu się nie zgadza.');
+        }
+        $weryfikator = (string) ($post['code_verifier'] ?? '');
+        $wyliczone = rtrim(strtr(base64_encode(hash('sha256', $weryfikator, true)), '+/', '-_'), '=');
+        if (!hash_equals($kod['wyzwanie'], $wyliczone)) {
+            throw new InvalidArgumentException('PKCE się nie zgadza.');
+        }
+        return wydaj_zetony($konf, $clientId, $kod['tozsamosc']);
+    }
+
+    if (($post['grant_type'] ?? '') === 'refresh_token') {
+        $stary = skrot((string) ($post['refresh_token'] ?? ''));
+        $w = $pdo->prepare('SELECT * FROM zetony WHERE skrot = ? AND rodzaj = ? AND wygasa > ?');
+        $w->execute([$stary, 'odswiezenie', time()]);
+        $z = $w->fetch();
+        if (!$z) throw new InvalidArgumentException('Żeton odświeżenia nieznany albo przeterminowany.');
+        if (!hash_equals($z['client_id'], $clientId)) {
+            throw new InvalidArgumentException('Żeton należy do innego klienta.');
+        }
+        // Rotacja: stary ginie przy wydaniu nowego.
+        $pdo->prepare('DELETE FROM zetony WHERE skrot = ?')->execute([$stary]);
+        return wydaj_zetony($konf, $clientId, $z['tozsamosc']);
+    }
+
+    throw new InvalidArgumentException('Nieobsługiwany grant_type.');
+}

@@ -1,0 +1,5 @@
+# Dane działającego serwera - nie trafiają do repozytorium
+serwer/konfiguracja.php
+tokeny.json
+oauth.sqlite*
+*.log
