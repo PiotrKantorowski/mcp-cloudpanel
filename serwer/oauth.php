@@ -26,6 +26,12 @@ function baza(array $konf): PDO {
     // Sprzątanie przy okazji - osobny cron na to szkoda.
     $pdo->exec('DELETE FROM kody WHERE wygasa < ' . time());
     $pdo->exec('DELETE FROM zetony WHERE wygasa < ' . time());
+    // Klient, przez którego w ciągu doby nikt nie przeszedł ekranu zgody, jest
+    // martwy: /register jest otwarty, więc bez tego zbierają się tu wszystkie
+    // próbne rejestracje. Klientów z żywym żetonem albo świeżym kodem nie ruszamy.
+    $pdo->exec('DELETE FROM klienci WHERE utworzony < ' . (time() - 86400) . '
+        AND client_id NOT IN (SELECT client_id FROM zetony)
+        AND client_id NOT IN (SELECT client_id FROM kody)');
     return $pdo;
 }
 

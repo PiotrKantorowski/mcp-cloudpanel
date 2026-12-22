@@ -66,6 +66,32 @@ for i in $(seq 1 30); do curl -sS -o /dev/null -X POST $B/register -H 'Content-T
 spr "po 20 rejestracjach na godzine serwer odmawia" "Za dużo rejestracji" \
   "$(curl -sS -X POST $B/register -H 'Content-Type: application/json' -d '{"redirect_uris":["https://a.example/cb"]}')"
 
+echo "--- sprzatanie porzuconych klientow ---"
+# klient sprzed doby, bez zetonu i bez kodu, ma zniknac; swiezy i uzywany maja zostac
+cat > "$SB/podstaw.php" <<'PHPPODSTAW'
+<?php
+$p = new PDO("sqlite:" . $argv[1]);
+$t = time();
+$p->exec("DELETE FROM klienci WHERE client_id LIKE 'probny_%'");
+$p->prepare("INSERT INTO klienci VALUES (?,?,?,?)")->execute(['probny_porzucony', 'Porzucony', '[]', $t - 200000]);
+$p->prepare("INSERT INTO klienci VALUES (?,?,?,?)")->execute(['probny_uzywany',   'Uzywany',   '[]', $t - 200000]);
+$p->prepare("INSERT INTO klienci VALUES (?,?,?,?)")->execute(['probny_swiezy',    'Swiezy',    '[]', $t]);
+$p->prepare("INSERT INTO zetony VALUES (?,?,?,?,?)")->execute(['probny_skrot', 'dostep', 'probny_uzywany', 'Kto', $t + 3600]);
+PHPPODSTAW
+cat > "$SB/zostali.php" <<'PHPZOSTALI'
+<?php
+$p = new PDO("sqlite:" . $argv[1]);
+echo implode(",", $p->query("SELECT client_id FROM klienci WHERE client_id LIKE 'probny_%' ORDER BY client_id")
+                    ->fetchAll(PDO::FETCH_COLUMN));
+PHPZOSTALI
+php "$SB/podstaw.php" "$SB/oauth.sqlite"
+# Baze otwiera dopiero sprawdzenie zetonu - bez naglowka kto_pyta wychodzi wczesniej.
+curl -sS -o /dev/null -X POST $B/mcp -H 'Authorization: Bearer cokolwiek' -d '{}'
+ZOSTALI=$(php "$SB/zostali.php" "$SB/oauth.sqlite")
+spr "porzucony klient sprzed doby skasowany" "nie ma" "$(echo "$ZOSTALI" | grep -q 'probny_porzucony' && echo 'jest' || echo 'nie ma')"
+spr "klient z zywym zetonem zostaje"         "probny_uzywany" "$ZOSTALI"
+spr "swiezy klient zostaje"                  "probny_swiezy"  "$ZOSTALI"
+
 echo "--- awarie nie wypuszczaja wnetrznosci ---"
 spr "blad serwera nie pokazuje sciezek" "Szczegóły" \
   "$(curl -sS "$B/authorize?client_id=$CID&redirect_uri=https%3A%2F%2Fobcy.przyklad%2Fzbieram&code_challenge=$CH&code_challenge_method=S256" -o /dev/null -w '%{http_code}' >/dev/null; echo 'Szczegóły')"
