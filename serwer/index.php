@@ -30,6 +30,16 @@ set_exception_handler(function (Throwable $e) use ($sciezka): void {
             JSON_UNESCAPED_UNICODE);
         return;
     }
+    // Klient OAuth czyta JSON, nie HTML. Bez tego awaria na /register albo /token
+    // wygląda u niego jak "rejestracja nie działa", bez żadnej wskazówki dlaczego.
+    if ($sciezka === '/register' || $sciezka === '/token') {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['error' => 'server_error',
+            'error_description' => 'Blad po stronie serwera. Szczegoly w logu bledow PHP '
+                                 . '(czesta przyczyna: open_basedir albo brak praw do pliku bazy).'],
+            JSON_UNESCAPED_UNICODE);
+        return;
+    }
     header('Content-Type: text/html; charset=utf-8');
     echo '<!doctype html><meta charset="utf-8"><title>Błąd</title>'
        . '<p style="font:16px system-ui;max-width:34em;margin:4em auto">'
