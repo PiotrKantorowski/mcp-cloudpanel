@@ -68,7 +68,8 @@ ustal_warsztat() {
   local w="$WARSZTAT_BAZA/$DOMENA"
   if [ ! -d "$w/.git" ]; then
     echo "Nie ma kopii roboczej $w (katalog z .git)." >&2
-    echo "Zaloz ja raz: git clone <repozytorium> $w && cd $w && composer install" >&2
+    echo "Zaloz ja raz: git clone <repozytorium> $w && cd $w && php8.4 \$(command -v composer) install" >&2
+    echo "Composer musi isc pod PHP 8.4 - pod 8.3 odmawia zaleznosci wymagajacych >=8.4.1." >&2
     echo "Bateria i podglad nie moga dzialac w $APP - produkcja powstaje z 'git archive' i nie ma .git." >&2
     return 1
   fi
@@ -188,7 +189,7 @@ case "$AKCJA" in
     WARSZTAT=$(ustal_warsztat) || exit 1
     PHP=$(ustal_php) || exit 1
     [ -f "$WARSZTAT/tools/bateria.py" ] || { echo "W $WARSZTAT nie ma tools/bateria.py - to nie jest repozytorium z bateria."; exit 1; }
-    [ -d "$WARSZTAT/vendor" ] || { echo "W $WARSZTAT nie ma katalogu vendor. Uruchom tam raz: composer install"; exit 1; }
+    [ -d "$WARSZTAT/vendor" ] || { echo "W $WARSZTAT nie ma katalogu vendor. Uruchom tam raz: $PHP \$(command -v composer) install"; exit 1; }
     command -v python3 >/dev/null || { echo "Brak python3 - bateria go wymaga."; exit 1; }
 
     # bateria.py odmawia logu wewnatrz repozytorium i ma racje: log w drzewie roboczym
@@ -347,11 +348,31 @@ sys.exit(0 if raport.get("verdict") == "ZIELONA" else 1)
     echo "PHP:     $PHP"
     echo
 
+    # Composer startuje przez "#!/usr/bin/env php", czyli bierze PIERWSZE php z PATH - a na tym
+    # serwerze domyslne php to nie 8.4 (po to jest ustal_php). Uruchomiony pod 8.3 composer
+    # odmawia instalacji zaleznosci wymagajacych >=8.4.1 i wyglada to jak "composer na serwerze
+    # nie dziala". Dokladnie ten objaw opisuje docs/AUDYT_PR9_2026-10-25.md w CI, gdzie przyczyna
+    # bylo PHP 8.3. Podkladamy wiec katalog z dowiazaniem php -> $PHP na poczatku PATH; dziala
+    # niezaleznie od tego, czy composer jest pharem, czy opakowaniem powloki.
+    SCIEZKA84=$(mktemp -d "${TMPDIR:-/tmp}/php84-XXXXXX") || exit 1
+    ln -s "$PHP" "$SCIEZKA84/php"
+    export PATH="$SCIEZKA84:$PATH"
+    trap 'rm -rf "$SCIEZKA84"' EXIT
+
+    # Dziennik budowy obok paczki. Wczesniej wyjscie krokow szlo do /dev/null, wiec nieudany
+    # composer melduje tylko "krok nie powiodl sie" - bez powodu. Wlasnie dlatego nikt nie wie,
+    # czemu composer na serwerze zawodzi.
+    DZIENNIK="$CEL.budowa.log"
+    : > "$DZIENNIK"
+
     buduj() {
       echo "==> $1"
       shift
-      if ! timeout "$LIMIT_BUDOWY" "$@" >/dev/null 2>&1; then
+      if ! timeout "$LIMIT_BUDOWY" "$@" >>"$DZIENNIK" 2>&1; then
         echo "Krok nie powiodl sie. Paczka NIE jest gotowa; katalog $CEL zostaje do obejrzenia." >&2
+        echo "Caly dziennik budowy: $DZIENNIK" >&2
+        echo "--- ostatnie 40 wierszy ---" >&2
+        tail -n 40 "$DZIENNIK" >&2
         return 1
       fi
     }

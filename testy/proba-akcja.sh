@@ -35,7 +35,20 @@ cat > "$HOME/bin/php84" <<'EOF'
 [ "${1:-}" = "-r" ] && { echo -n "8.4"; exit 0; }
 exit 0
 EOF
-for n in composer npm; do printf '#!/usr/bin/env bash\nexit 0\n' > "$HOME/bin/$n"; done
+printf '#!/usr/bin/env bash\nexit 0\n' > "$HOME/bin/npm"
+# Atrapa composera zachowuje sie jak prawdziwy: zapisuje, ktore php znalazla w PATH, i pod
+# zlym php odmawia tak samo jak composer wobec zaleznosci Symfony 8.
+cat > "$HOME/bin/composer" <<'EOF'
+#!/usr/bin/env bash
+readlink -f "$(command -v php)" > "$HOME/composer-widzi-php.txt" 2>/dev/null \
+  || echo "brak php w PATH" > "$HOME/composer-widzi-php.txt"
+if [ -f "$HOME/ZEPSUJ_COMPOSER" ]; then
+  echo "Your requirements could not be resolved to an installable set of packages." >&2
+  echo "  - symfony/console v8.0.0 requires php >=8.4.1 -> zaleznosc wymaga PHP 8.4" >&2
+  exit 2
+fi
+exit 0
+EOF
 chmod +x "$HOME/bin/"*
 
 WARSZTAT="$HOME/warsztat/$DOM"
@@ -162,7 +175,11 @@ werdykt ZIELONA 0
 
 echo "--- odmowy, gdy czegos brakuje ---"
 mv "$WARSZTAT/vendor" "$PIASEK/vendor"
-spr "brak vendor nazwany wprost" "composer install" "$(uruchom bateria)"
+spr "brak vendor nazwany wprost" "composer" "$(uruchom bateria)"
+# Podpowiedz musi kierowac do composera URUCHOMIONEGO POD 8.4. Golo "composer install" wzialoby
+# domyslne php (8.3) i odbiloby sie od zaleznosci wymagajacych >=8.4.1 - czyli odtworzyloby
+# dokladnie ten blad, ktory ta podpowiedz ma usunac.
+spr "podpowiedz nie kaze uruchamiac golego composera" "command -v composer" "$(uruchom bateria)"
 mv "$PIASEK/vendor" "$WARSZTAT/vendor"
 
 mv "$HOME/warsztat" "$PIASEK/warsztat"
@@ -196,6 +213,19 @@ SHA_TAGU=$(git -C "$WARSZTAT" rev-parse "refs/tags/prod-1^{commit}")
 spr "paczka niesie SHA wydania w .commit" "$SHA_TAGU" "$(cat "$KAT/.commit" 2>/dev/null || echo brak)"
 spr "SHA wydania wchodzi do sum kontrolnych" ".commit" "$(cat "$KAT.sha256")"
 nie_ma "node_modules nie zostaje w paczce" "node_modules" "$(ls -a "$KAT")"
+
+# Composer startuje przez "#!/usr/bin/env php". Gdyby budowa nie podkladala PHP 8.4 jako "php",
+# composer poszedlby pod domyslnym 8.3 i odmowil zaleznosci Symfony 8 (>=8.4.1) - czyli dokladnie
+# to, co w repozytorium aplikacji opisano jako "Composer na serwerze nie dziala".
+spr "composer widzi php84 jako php"   "$HOME/bin/php84" "$(cat "$HOME/composer-widzi-php.txt" 2>/dev/null || echo brak)"
+
+echo "--- nieudana budowa mowi, co poszlo nie tak ---"
+echo "zepsute" > "$HOME/ZEPSUJ_COMPOSER"
+W=$(uruchom przygotuj_paczke prod-1)
+spr "melduje niepowodzenie"              "Krok nie powiodl sie"      "$W"
+spr "pokazuje powod, nie sam fakt"       "zaleznosc wymaga PHP 8.4"  "$W"
+spr "wskazuje pelny dziennik"            "budowa.log"                "$W"
+rm -f "$HOME/ZEPSUJ_COMPOSER"
 nie_ma "budowa nie dotknela aplikacji"   "nowa_tabela" "$(ls -R "$APP")"
 spr "aplikacja nadal ma stary RELEASE"   "$BAZOWY" "$(cat "$APP/RELEASE")"
 
