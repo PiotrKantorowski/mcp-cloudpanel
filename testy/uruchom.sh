@@ -84,9 +84,11 @@ for zestaw in proba-oauth.sh proba-poprawek.sh proba-przedwdrozeniowe.sh; do
   echo; echo "=================== $zestaw ==================="
   bash "$KORZEN/testy/$zestaw" || suma=1
 done
-# Osobno, bo nie dotyka serwera HTTP: wlasny HOME, wlasne repozytorium gita, wlasne atrapy.
-echo; echo "=================== proba-akcja.sh ==================="
-bash "$KORZEN/testy/proba-akcja.sh" || suma=1
+# Osobno, bo nie dotykaja serwera HTTP: wlasny HOME, wlasne repozytorium gita, wlasne atrapy.
+for zestaw in proba-akcja.sh proba-aktualizuj.sh; do
+  echo; echo "=================== $zestaw ==================="
+  bash "$KORZEN/testy/$zestaw" || suma=1
+done
 
 echo
 [ $suma -eq 0 ] && echo "Wszystkie zestawy zdane." || echo "Sa niezdane proby."

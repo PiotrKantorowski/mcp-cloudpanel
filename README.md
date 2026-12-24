@@ -140,6 +140,25 @@ Nic z tego katalogu nie trafia do `$APP`. Podmiany dokonuje dopiero `wdroz`, po
 zatwierdzeniu przez człowieka. Nieudany krok zostawia katalog do obejrzenia i mówi wprost,
 że paczka nie jest gotowa. Limit czasu: `MCP_LIMIT_BUDOWY` (domyślnie 1800 s).
 
+## Aktualizacja
+
+Po `git pull` w `~/apps/serwer-mcp`, z konta serwera MCP (nie jako root):
+
+```bash
+instalacja/aktualizuj.sh --sprawdz   # co by się zmieniło
+instalacja/aktualizuj.sh
+```
+
+Kod PHP działa prosto z katalogu repozytorium, więc `git pull` go aktualizuje. Osobnej
+instalacji wymaga tylko `mcp-akcja`, bo leży poza repozytorium i należy do roota; poprzedni
+zostaje jako `mcp-akcja~`.
+
+`/etc/sudoers.d/mcp` skrypt **czyta, ale nigdy nie nadpisuje** — `sudoers.przyklad` ma
+przykładowe nazwy kont i skopiowany na żywy serwer odciąłby serwer MCP od wszystkich stron.
+Brakujące wpisy poziomu ODCZYT skrypt wypisuje gotowe do wklejenia i kończy błędem. Ma to
+znaczenie, bo gdy narzędzie jest w `konfiguracja.php`, a nie ma go w sudoers, serwer je
+wpuści, a sudo odrzuci — i komunikat nie wskaże przyczyny.
+
 ## Instalacja
 
 ### 1. Kod (jako konto serwera MCP, dalej `mcp`)
@@ -345,7 +364,7 @@ testy/uruchom.sh
 
 Buduje piaskownicę w katalogu tymczasowym: serwer PHP na pętli zwrotnej, atrapa `sudo`
 i atrapa wykonawcy, własny plik tokenów. Przechodzi przez pełny przepływ OAuth, protokół
-MCP i przypadki brzegowe — 156 prób. Niczego nie instaluje i niczego nie dotyka poza
+MCP i przypadki brzegowe — 180 prób. Niczego nie instaluje i niczego nie dotyka poza
 własnym katalogiem tymczasowym.
 
 Ostatni zestaw (`proba-akcja.sh`) nie korzysta z serwera HTTP: stawia własny `HOME`
