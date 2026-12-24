@@ -80,10 +80,14 @@ for i in $(seq 1 40); do
 done
 
 suma=0
-for zestaw in proba-oauth.sh proba-poprawek.sh; do
+for zestaw in proba-oauth.sh proba-poprawek.sh proba-przedwdrozeniowe.sh; do
   echo; echo "=================== $zestaw ==================="
   bash "$KORZEN/testy/$zestaw" || suma=1
 done
+# Osobno, bo nie dotyka serwera HTTP: wlasny HOME, wlasne repozytorium gita, wlasne atrapy.
+echo; echo "=================== proba-akcja.sh ==================="
+bash "$KORZEN/testy/proba-akcja.sh" || suma=1
+
 echo
 [ $suma -eq 0 ] && echo "Wszystkie zestawy zdane." || echo "Sa niezdane proby."
 exit $suma

@@ -47,9 +47,93 @@ Wpisy `sudo` zostają w syslogu — to jedyny ślad, którego konto serwera MCP 
 | `wdroz`   | zapis  | uruchamia `deploy/wdroz.sh` dla zatwierdzonego tagu `prod-*` |
 | `cofnij`  | zapis  | `deploy/wdroz.sh --cofnij` |
 | `purge`   | zapis  | `PURGE` do Varnisha na `127.0.0.1:6081` dla tej jednej strony |
+| `bateria` | odczyt | bramka jakości (`tools/bateria.py`) w kopii roboczej: werdykt, liczby, ścieżka logu |
+| `podglad_wdrozenia` | odczyt | co zmieniłby tag: pliki, migracje, `.env.example`, rozmiar |
+| `przygotuj_paczke`  | zapis  | budowa paczki tagu do katalogu tymczasowego, bez podmiany aplikacji |
 
 Wdrożeniami zajmuje się `deploy/wdroz.sh` po stronie aplikacji — ten serwer go tylko
 uruchamia. WordPressów tak się nie wdraża; aktualizuje się je z panelu WordPressa.
+
+### Przed wdrożeniem: `bateria`, `podglad_wdrozenia`, `przygotuj_paczke`
+
+Trzy narzędzia domykają drogę od scalenia do wdrożenia tak, żeby agent mógł przejść ją
+sam aż do ostatniego kroku, a człowiek zatwierdzał to, co już jest sprawdzone i opisane.
+Bramką akceptacji pozostaje tag `prod-*`: żadne z nich nie wdraża i żadne nie przyjmuje
+zwykłej gałęzi.
+
+Podział na poziomy nie jest tu kosmetyczny. `bateria` i `podglad_wdrozenia` **nie**
+wymagają prawa zapisu — gdyby wymagały, narzędzie przygotowawcze potrzebowałoby dokładnie
+tych samych uprawnień co wdrożenie i nie dawałoby nic nowego. `przygotuj_paczke` wymaga
+zapisu, bo buduje z manifestów wskazanego tagu, a `composer` i `npm` uruchamiają skrypty
+cyklu życia z tych manifestów: to wykonanie cudzego kodu na koncie strony.
+
+Wszystkie trzy działają tylko na aplikacjach Laravela (`'rodzaj' => 'laravel'`).
+
+#### Kopia robocza
+
+`bateria` i `podglad_wdrozenia` potrzebują repozytorium gita, a produkcja go nie ma —
+powstaje z `git archive`, więc w `$APP` nie ma `.git`. Uruchamianie zestawu testów
+w działającej aplikacji byłoby zresztą samo w sobie złe: pisze do `storage/`
+i przestawia bufory.
+
+Dlatego jest osobna kopia robocza, zakładana raz, ręcznie, na koncie strony:
+
+```bash
+git clone <repozytorium> ~/warsztat/<domena>
+cd ~/warsztat/<domena> && composer install
+```
+
+Ścieżka jest jedna i nie jest zgadywana. Gdy katalogu nie ma, narzędzie mówi wprost,
+co założyć, zamiast sięgnąć po pierwszy lepszy katalog z plikiem `artisan`.
+Inna lokalizacja: `MCP_WARSZTAT`.
+
+#### `bateria`
+
+Uruchamia `tools/bateria.py` z kopii roboczej na PHP 8.4 (`php84`, `php8.4`, `php` —
+pierwszy, który naprawdę zgłasza 8.4; inna wersja to odmowa, bo czerwony wynik z powodu
+składni jest gorszy niż brak wyniku). Werdykt czyta z `*.summary.json` zapisanego przez
+samą baterię, a nie wylicza go po raz drugi — dwa miejsca liczące to samo to dwa miejsca,
+które mogą się rozjechać. Zasady werdyktu: `docs/CI.md` w repozytorium aplikacji
+(kod 0, `result passed`, ten sam HEAD przed i po, czyste drzewo).
+
+Liczba testów pominiętych jest wypisywana **zawsze**, także gdy wynosi zero, a przy
+niezerowej dochodzi zdanie, że zielony werdykt tych przypadków nie poświadcza. Pominięte
+to zwykle testy wymagające MariaDB. Przemilczenie tej liczby zamieniałoby „nie sprawdzono"
+w „sprawdzono i działa". Bateria obejmuje PHP; testy JavaScript, `composer audit`
+i `npm audit` zostają poza nią.
+
+Limit czasu: `MCP_LIMIT_BATERII` (domyślnie 2700 s).
+
+#### `podglad_wdrozenia`
+
+Sam odczyt — nie dotyka ani `$APP`, ani bazy. Odświeża same tagi (`git fetch --tags`),
+bez zmiany gałęzi i bez ruszania drzewa roboczego; bez tego tag utworzony przed chwilą
+byłby niewidoczny i podgląd kłamałby, że go nie ma.
+
+Punktem odniesienia jest SHA z `$APP/RELEASE`. Pokazuje pliki do zmiany, nowe migracje,
+różnicę w `.env.example` i rozmiar źródeł wraz z informacją, czy zmienił się
+`composer.lock` (to decyduje, czy `vendor` musi jechać na serwer) i `package-lock.json`.
+
+Migracje wylicza z różnicy plików, nie z `migrate:status`: status mówi o kodzie, który
+działa **teraz**, i nic nie wie o migracjach leżących w tagu.
+
+Tag pominięty znaczy „najnowszy `prod-*`" — po dacie, a przy równej dacie wygrywa wyższy
+numer. Obu kluczy trzeba naraz: sortowanie alfabetyczne stawia `prod-10` przed `prod-9`,
+a sama data nie wystarcza, bo tag lekki (`git tag` bez `-a`) dziedziczy datę commitu
+i kilka tagów na jednym commicie ma datę identyczną.
+
+#### `przygotuj_paczke`
+
+Buduje **obok** działającej aplikacji, do `~/paczki/<domena>/<tag>-<stempel>`:
+`git archive` tagu, `composer install --no-dev --optimize-autoloader`,
+`php artisan filament:assets`, a przy obecnym `package.json` także `npm ci`
+i `npm run build`. Zwraca ścieżkę, `*.tgz`, plik `*.sha256` ze wszystkimi plikami
+i sumę samej paczki. `node_modules` zostaje w katalogu budowy, ale do sum ani do paczki
+nie wchodzi.
+
+Nic z tego katalogu nie trafia do `$APP`. Podmiany dokonuje dopiero `wdroz`, po
+zatwierdzeniu przez człowieka. Nieudany krok zostawia katalog do obejrzenia i mówi wprost,
+że paczka nie jest gotowa. Limit czasu: `MCP_LIMIT_BUDOWY` (domyślnie 1800 s).
 
 ## Instalacja
 
@@ -256,8 +340,15 @@ testy/uruchom.sh
 
 Buduje piaskownicę w katalogu tymczasowym: serwer PHP na pętli zwrotnej, atrapa `sudo`
 i atrapa wykonawcy, własny plik tokenów. Przechodzi przez pełny przepływ OAuth, protokół
-MCP i przypadki brzegowe — 55 prób. Niczego nie instaluje i niczego nie dotyka poza
+MCP i przypadki brzegowe — 148 prób. Niczego nie instaluje i niczego nie dotyka poza
 własnym katalogiem tymczasowym.
+
+Ostatni zestaw (`proba-akcja.sh`) nie korzysta z serwera HTTP: stawia własny `HOME`
+z prawdziwym repozytorium gita i atrapą `$APP`, i sprawdza sam skrypt `mcp-akcja` —
+bramkę, podgląd i budowę paczki, w tym to, że żadne z nich nie rusza działającej
+aplikacji. PHP 8.4 i Composera na maszynie testowej zwykle nie ma, więc ścieżki, które
+ich wymagają, dostają atrapę w `PATH`; `bateria.py` też jest atrapą zapisującą gotowe
+podsumowanie, bo sprawdzamy czytanie werdyktu, a nie PHPUnit.
 
 ### Sprawdzenie działającego wdrożenia
 
@@ -332,6 +423,26 @@ zastrzeżony dla planu Business i wyżej.
 
 ## Co wiadomo, że jest do zrobienia
 
+- **`wdroz` i `cofnij` nie mają po drugiej stronie niczego, co by je obsłużyło — dla
+  żadnej ze stron kancelarii.** Oba wymagają wykonywalnego `$APP/deploy/wdroz.sh`
+  (`wdroz.sh <tag>` i `wdroz.sh --cofnij`). W repozytorium `asystent-lexpilot` takiego
+  pliku nie ma: jest `deploy/silnik-pseudonimizacji/wdroz.sh`, ale to co innego — działa
+  z komputera przez SSH, przyjmuje `przypnij|sprawdz|wdroz|stan|wycofaj`, dotyczy samego
+  silnika pseudonimizacji i nie zna ani tagów `prod-*`, ani `--cofnij`.
+  W tym samym repozytorium nie ma też ani jednego tagu `prod-*` (16 tagów, wszystkie
+  `archiwum/*`) ani jednego wystąpienia ciągu `prod-` w jakimkolwiek pliku. Produkcję
+  opisuje `$APP/RELEASE` w formacie `<pełny SHA> <czas UTC>`, a dziennik wdrożeń
+  w `docs/PRODUKCJA-CURRENT.md` notuje kolejne wydania jako `<skrócony SHA>-r<nn>` —
+  to numer kolejnego wdrożenia w dzienniku, nie tag gita. Kilkadziesiąt wdrożeń w tym
+  dzienniku wykonano ręcznie, procedurą stop → deploy → migrate → restart → verify.
+  Ścieżka `wdroz` nigdy nie była więc użyta i dziś kończy się komunikatem
+  „nie jest podpięta pod wdrożenia". Obietnica „tag pominięty: najnowszy `prod-*`"
+  z opisu narzędzia nie ma w tym serwerze żadnej implementacji — `mcp-akcja` przekazuje
+  tag dalej i nic poza tym. Dopóki `deploy/wdroz.sh` nie powstanie, pełną drogę pokrywają
+  `bateria`, `podglad_wdrozenia` i `przygotuj_paczke`, a ostatni krok zostaje ręczny.
+- `przygotuj_paczke` i `bateria` nie były uruchomione na żywym serwerze — testy chodzą
+  na atrapach PHP 8.4, Composera i npm, bo maszyny testowej z PHP 8.4 nie było.
+  Pierwsze uruchomienie na koncie strony trzeba obejrzeć.
 - Brak zakresów OAuth. Uprawnienia są przypisane do osoby w pliku tokenów, nie do
   pojedynczego żetonu: każdy żeton wydany danej osobie może dokładnie tyle, ile ona.
   Nie da się wydać jednemu programowi węższego dostępu niż drugiemu.

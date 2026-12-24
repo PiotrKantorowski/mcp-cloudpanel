@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+# Proby wykonawcy mcp-akcja dla narzedzi przedwdrozeniowych: bateria, podglad_wdrozenia,
+# przygotuj_paczke. Zestaw z testy/uruchom.sh sprawdza warstwe PHP (co w ogole dojdzie do sudo);
+# tutaj sprawdzamy to, co robi sam skrypt na koncie strony.
+#
+# Piaskownica: wlasny HOME w katalogu tymczasowym, prawdziwe repozytorium gita jako kopia robocza
+# i atrapa $APP z plikiem RELEASE. Nic poza tym katalogiem nie jest dotykane.
+#
+# PHP 8.4 i Composera na maszynie testowej zwykle nie ma, wiec sciezki, ktore ich wymagaja,
+# dostaja atrape w PATH. Atrapa bateria.py zapisuje gotowe podsumowanie - sprawdzamy
+# nasze czytanie werdyktu, a nie PHPUnit.
+set -uo pipefail
+KORZEN=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+AKCJA="$KORZEN/instalacja/mcp-akcja"
+DOM=sklep.przyklad.pl
+
+PIASEK=$(mktemp -d -t mcp-akcja-XXXXXX)
+trap 'rm -rf "$PIASEK"' EXIT
+
+ok=0; zle=0
+spr() { if [[ "$3" == *"$2"* ]]; then echo "  OK   $1"; ok=$((ok+1));
+        else echo "  BLAD $1"; echo "        oczekiwano: $2"; echo "        otrzymano : ${3:0:400}"; zle=$((zle+1)); fi; }
+nie_ma() { if [[ "$3" != *"$2"* ]]; then echo "  OK   $1"; ok=$((ok+1));
+        else echo "  BLAD $1"; echo "        nie powinno byc: $2"; zle=$((zle+1)); fi; }
+
+# --- piaskownica ------------------------------------------------------------
+export HOME="$PIASEK/dom"
+mkdir -p "$HOME/apps/$DOM" "$HOME/bin"
+APP="$HOME/apps/$DOM"
+export PATH="$HOME/bin:$PATH"
+
+# atrapy: php84 podaje sie za 8.4, composer i npm nic nie robia
+cat > "$HOME/bin/php84" <<'EOF'
+#!/usr/bin/env bash
+[ "${1:-}" = "-r" ] && { echo -n "8.4"; exit 0; }
+exit 0
+EOF
+for n in composer npm; do printf '#!/usr/bin/env bash\nexit 0\n' > "$HOME/bin/$n"; done
+chmod +x "$HOME/bin/"*
+
+WARSZTAT="$HOME/warsztat/$DOM"
+mkdir -p "$WARSZTAT/tools" "$WARSZTAT/database/migrations" "$WARSZTAT/vendor"
+git -C "$WARSZTAT" init -q -b main
+git -C "$WARSZTAT" config user.email proba@przyklad.pl
+git -C "$WARSZTAT" config user.name Proba
+
+# atrapa baterii: zapisuje podsumowanie z pliku WERDYKT, jesli jest
+cat > "$WARSZTAT/tools/bateria.py" <<'EOF'
+import json, pathlib, sys
+log = pathlib.Path(sys.argv[1])
+log.parent.mkdir(parents=True, exist_ok=True)
+log.write_text("atrapa", encoding="utf-8")
+wzor = pathlib.Path(__file__).with_name("WERDYKT.json")
+pathlib.Path(str(log) + ".summary.json").write_text(wzor.read_text(encoding="utf-8"), encoding="utf-8")
+sys.exit(0 if json.loads(wzor.read_text(encoding="utf-8"))["verdict"] == "ZIELONA" else 1)
+EOF
+werdykt() { # $1 ZIELONA|CZERWONA, $2 pominiete
+  cat > "$WARSZTAT/tools/WERDYKT.json" <<EOF
+{"verdict": "$1", "exit_code": 0, "head_before": "aaa111", "head_after": "aaa111",
+ "dirty": "", "phpunit": {"tool":"phpunit","result":"passed","tests":120,"passed":$((120-$2)),"skipped":$2}}
+EOF
+}
+werdykt ZIELONA 0
+
+echo ".env.example pierwsza=1" > "$WARSZTAT/.env.example"
+echo "{}" > "$WARSZTAT/composer.lock"
+echo "{}" > "$WARSZTAT/package-lock.json"
+echo "<?php // start" > "$WARSZTAT/plik.php"
+git -C "$WARSZTAT" add -A >/dev/null
+git -C "$WARSZTAT" commit -qm "start"
+BAZOWY=$(git -C "$WARSZTAT" rev-parse HEAD)
+
+# drugi commit = tresc tagu: nowa migracja, zmiana .env.example i composer.lock
+echo "<?php // migracja" > "$WARSZTAT/database/migrations/2026_12_01_000000_nowa_tabela.php"
+echo ".env.example pierwsza=1"$'\n'"DRUGA=2" > "$WARSZTAT/.env.example"
+echo '{"zmiana":1}' > "$WARSZTAT/composer.lock"
+echo "<?php // zmieniony" > "$WARSZTAT/plik.php"
+git -C "$WARSZTAT" add -A >/dev/null
+git -C "$WARSZTAT" commit -qm "wydanie"
+git -C "$WARSZTAT" tag prod-1
+sleep 1
+git -C "$WARSZTAT" tag prod-10   # pozniejszy, ale alfabetycznie wczesniejszy niz prod-9
+sleep 1
+git -C "$WARSZTAT" tag prod-9    # najnowszy po dacie utworzenia
+
+printf '%s %s\n' "$BAZOWY" "2026-12-01T00:00:00Z" > "$APP/RELEASE"
+
+uruchom() { bash "$AKCJA" "$1" "$DOM" "${2:-}" 2>&1; }
+
+echo "--- podglad_wdrozenia ---"
+W=$(uruchom podglad_wdrozenia prod-1)
+spr "pokazuje wskazany tag"                 "Tag:           prod-1" "$W"
+spr "pokazuje wdrozony commit z RELEASE"    "Teraz dziala:  $BAZOWY" "$W"
+spr "wypisuje zmieniony plik"               "plik.php" "$W"
+spr "wypisuje nowa migracje"                "2026_12_01_000000_nowa_tabela.php" "$W"
+spr "pokazuje roznice w .env.example"       "+DRUGA=2" "$W"
+spr "mowi, ze composer.lock sie zmienil"    "composer.lock:     ZMIENIONY" "$W"
+spr "mowi, ze package-lock bez zmian"       "package-lock.json: bez zmian" "$W"
+spr "podaje rozmiar zrodel"                 "Zrodla tagu:" "$W"
+spr "konczy sie zapewnieniem o braku zmian" "Nic nie zostalo zmienione" "$W"
+
+# prod-1, prod-9 i prod-10 wisza na tym samym commicie i sa tagami lekkimi, wiec maja te sama
+# date. Przy remisie ma wygrac wyzszy numer, a nie kolejnosc alfabetyczna (ta dalaby prod-1).
+spr "przy rownej dacie wygrywa wyzszy numer, nie alfabet" "Tag:           prod-10" "$(uruchom podglad_wdrozenia)"
+
+# A gdy daty sie roznia, decyduje data - nawet jesli numer jest nizszy.
+git -C "$WARSZTAT" commit -q --allow-empty -m "pozniejsze wydanie" --date="2027-01-01T00:00:00" \
+  >/dev/null 2>&1 && GIT_COMMITTER_DATE="2027-01-01T00:00:00" git -C "$WARSZTAT" commit -q --amend --no-edit --date="2027-01-01T00:00:00" >/dev/null 2>&1
+git -C "$WARSZTAT" tag prod-2
+spr "pozniejszy commit wygrywa mimo nizszego numeru" "Tag:           prod-2" "$(uruchom podglad_wdrozenia)"
+git -C "$WARSZTAT" tag -d prod-2 >/dev/null
+git -C "$WARSZTAT" reset -q --hard HEAD~1
+spr "nieznany tag odrzucony"      "Nie ma tagu prod-999" "$(uruchom podglad_wdrozenia prod-999)"
+spr "tag spoza wzorca odrzucony"  "Niedozwolony tag"     "$(uruchom podglad_wdrozenia main)"
+
+# podglad to sam odczyt: HEAD, drzewo robocze i $APP maja zostac nietkniete
+PRZED_HEAD=$(git -C "$WARSZTAT" rev-parse HEAD)
+PRZED_APP=$(cd "$APP" && find . -type f | sort | xargs sha256sum 2>/dev/null)
+uruchom podglad_wdrozenia prod-1 >/dev/null
+spr "podglad nie przestawil HEAD"       "$PRZED_HEAD" "$(git -C "$WARSZTAT" rev-parse HEAD)"
+spr "podglad nie zabrudzil drzewa"      "czyste" "$([ -z "$(git -C "$WARSZTAT" status --porcelain)" ] && echo czyste || echo brudne)"
+spr "podglad nie ruszyl aplikacji"      "$PRZED_APP" "$(cd "$APP" && find . -type f | sort | xargs sha256sum 2>/dev/null)"
+
+echo "--- podglad bez pliku RELEASE ---"
+mv "$APP/RELEASE" "$PIASEK/RELEASE.schowany"
+W=$(uruchom podglad_wdrozenia prod-1)
+spr "mowi wprost, ze nie wie, co dziala" "nie wiem, co dziala teraz" "$W"
+spr "mimo to podaje rozmiar zrodel"      "Rozmiar zrodel tagu:" "$W"
+mv "$PIASEK/RELEASE.schowany" "$APP/RELEASE"
+
+echo "--- bateria ---"
+W=$(uruchom bateria)
+spr "werdykt z pliku podsumowania"   "Werdykt:       ZIELONA" "$W"
+spr "podaje kopie robocza"           "Kopia robocza: $WARSZTAT" "$W"
+spr "podaje sciezke logu"            "$HOME/logs/bateria/$DOM-" "$W"
+spr "podaje liczbe zaliczonych"      "Zaliczone:     120" "$W"
+spr "pominiete wypisane takze przy zerze" "Pominiete:     0" "$W"
+spr "mowi, czego bateria nie obejmuje"    "Testy JavaScript" "$W"
+
+werdykt ZIELONA 11
+W=$(uruchom bateria)
+spr "liczba pominietych z podsumowania"      "Pominiete:     11" "$W"
+spr "zielona z pominietymi niesie ostrzezenie" "nie jest poswiadczeniem" "$W"
+spr "ostrzezenie nazywa MariaDB"               "MariaDB" "$W"
+
+werdykt CZERWONA 0
+W=$(uruchom bateria); KOD_CZERWONY=$?
+spr "czerwony werdykt widoczny"  "Werdykt:       CZERWONA" "$W"
+bash "$AKCJA" bateria "$DOM" >/dev/null 2>&1; spr "czerwona bateria konczy sie bledem" "1" "$?"
+werdykt ZIELONA 0
+bash "$AKCJA" bateria "$DOM" >/dev/null 2>&1; spr "zielona bateria konczy sie sukcesem" "0" "$?"
+
+# Werdykt ma byc czytany z rozparsowanego JSON-a, nie wyszukiwany w surowym tekscie.
+# Zapis bez spacji po dwukropku to legalny JSON; gdyby liczyl sie ksztalt tekstu,
+# kazdy przebieg stalby sie czerwony, a wypisane podsumowanie dalej mowiloby ZIELONA.
+printf '%s' '{"verdict":"ZIELONA","exit_code":0,"head_before":"a","head_after":"a","dirty":"","phpunit":{"tool":"phpunit","result":"passed","tests":5,"passed":5,"skipped":0}}' \
+  > "$WARSZTAT/tools/WERDYKT.json"
+W=$(uruchom bateria); KOD=$?
+spr "zwarty JSON czytany tak samo"            "Werdykt:       ZIELONA" "$W"
+spr "i daje ten sam kod wyjscia"              "0" "$KOD"
+werdykt ZIELONA 0
+
+echo "--- odmowy, gdy czegos brakuje ---"
+mv "$WARSZTAT/vendor" "$PIASEK/vendor"
+spr "brak vendor nazwany wprost" "composer install" "$(uruchom bateria)"
+mv "$PIASEK/vendor" "$WARSZTAT/vendor"
+
+mv "$HOME/warsztat" "$PIASEK/warsztat"
+W=$(uruchom bateria)
+spr "brak kopii roboczej nazwany wprost"      "Nie ma kopii roboczej" "$W"
+spr "odmowa tlumaczy, czemu nie uzywamy \$APP" "git archive" "$W"
+spr "odmowa podaje polecenie do wykonania"     "git clone" "$W"
+mv "$PIASEK/warsztat" "$HOME/warsztat"
+
+echo "--- przygotuj_paczke ---"
+spr "tag spoza wzorca odrzucony" "Niedozwolony tag" "$(uruchom przygotuj_paczke main)"
+spr "nieznany tag odrzucony"     "Nie ma tagu prod-999" "$(uruchom przygotuj_paczke prod-999)"
+W=$(uruchom przygotuj_paczke prod-1)
+spr "buduje do katalogu paczek"          "$HOME/paczki/$DOM/prod-1-" "$W"
+spr "wypisuje sumy kontrolne"            ".sha256" "$W"
+spr "podaje sume calej paczki"           "SHA-256 tgz:" "$W"
+spr "mowi, ze aplikacja nietknieta"      "nie zostala tknieta" "$W"
+spr "powtarza, ze wdrozenie to osobny krok" "osobny krok" "$W"
+# Piaskownica nie ma zdalnego 'origin', wiec odswiezanie tagow musi zawiesc. Ma to byc
+# informacja, a nie koniec pracy: bez tego kazda kopia robocza bez dostepu do sieci
+# przestawalaby budowac paczki.
+spr "nieudane odswiezenie tagow jest zglaszane"  "nie udalo sie odswiezyc tagow" "$W"
+spr "i mimo to paczka powstaje"                  "SHA-256 tgz:" "$W"
+spr "paczka faktycznie powstala"         "jest" "$(ls "$HOME/paczki/$DOM"/prod-1-*.tgz >/dev/null 2>&1 && echo jest || echo brak)"
+spr "sumy faktycznie powstaly"           "jest" "$(ls "$HOME/paczki/$DOM"/prod-1-*.sha256 >/dev/null 2>&1 && echo jest || echo brak)"
+nie_ma "budowa nie dotknela aplikacji"   "nowa_tabela" "$(ls -R "$APP")"
+spr "aplikacja nadal ma stary RELEASE"   "$BAZOWY" "$(cat "$APP/RELEASE")"
+
+echo "--- domena nadal pilnowana ---"
+spr "niedozwolona domena odrzucona przed czymkolwiek" "Niedozwolona domena" \
+  "$(bash "$AKCJA" podglad_wdrozenia '../../etc' 2>&1)"
+
+echo; echo "RAZEM: $ok zdane, $zle niezdane"
+[ "$zle" -eq 0 ]

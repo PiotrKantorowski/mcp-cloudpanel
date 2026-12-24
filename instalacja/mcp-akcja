@@ -20,6 +20,18 @@ AKCJA=${1:-}; DOMENA=${2:-}; DODATKOWY=${3:-}
 # a wtedy proces zostałby sierotą - lepiej, żeby skończył się tutaj.
 LIMIT_WDROZENIA=${MCP_LIMIT_WDROZENIA:-900}
 
+# Bateria to pelny zestaw PHPUnit - na tym sprzecie kilka minut. Osobny, dluzszy limit,
+# zeby nie trzeba bylo podnosic limitu wdrozenia tylko po to, by zmiescic testy.
+LIMIT_BATERII=${MCP_LIMIT_BATERII:-2700}
+# Budowa paczki ciagnie Composera i npm z sieci.
+LIMIT_BUDOWY=${MCP_LIMIT_BUDOWY:-1800}
+
+# Kopia robocza strony: repozytorium gita z zainstalowanymi zaleznosciami Composera.
+# To NIE jest $APP. Produkcja powstaje z `git archive`, wiec nie ma w niej .git, a bateria
+# wymaga repozytorium i czystego drzewa. Uruchamianie zestawu testow w dzialajacej aplikacji
+# byloby zreszta samo w sobie zle: pisze do storage/ i przestawia bufory.
+WARSZTAT_BAZA=${MCP_WARSZTAT:-$HOME/warsztat}
+
 # --- który katalog należy do tej domeny -------------------------------------
 # Kolejność ma znaczenie i nigdy nie zgaduje: najpierw katalog nazwany domeną,
 # potem jedyna aplikacja Laravela na koncie, na końcu htdocs. Jeśli kandydatów
@@ -48,6 +60,65 @@ ustal_katalog() {
   return 1
 }
 APP=$(ustal_katalog) || exit 1
+
+# --- kopia robocza, PHP 8.4, tagi -------------------------------------------
+# Jedna sciezka, bez zgadywania - tak samo jak przy katalogu aplikacji. Jesli jej nie ma,
+# mowimy wprost, co zalozyc, zamiast siegac po pierwszy lepszy katalog z plikiem artisan.
+ustal_warsztat() {
+  local w="$WARSZTAT_BAZA/$DOMENA"
+  if [ ! -d "$w/.git" ]; then
+    echo "Nie ma kopii roboczej $w (katalog z .git)." >&2
+    echo "Zaloz ja raz: git clone <repozytorium> $w && cd $w && composer install" >&2
+    echo "Bateria i podglad nie moga dzialac w $APP - produkcja powstaje z 'git archive' i nie ma .git." >&2
+    return 1
+  fi
+  echo "$w"
+}
+
+# Dokumentacja produkcji mowi o PHP 8.4 i bateria ma sens tylko na tej wersji. Zle dobrany
+# interpreter dalby czerwony wynik z powodu skladni, a nie z powodu kodu - gorsze niz odmowa.
+ustal_php() {
+  local k sciezka
+  for k in php84 php8.4 php; do
+    sciezka=$(command -v "$k" 2>/dev/null) || continue
+    if [ "$("$sciezka" -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;' 2>/dev/null)" = "8.4" ]; then
+      echo "$sciezka"; return 0
+    fi
+  done
+  echo "Nie znalazlem PHP 8.4 (szukalem: php84, php8.4, php)." >&2
+  return 1
+}
+
+# Najnowszy tag prod-*. Dwa klucze, bo zaden z osobna nie wystarcza:
+#  - sortowanie alfabetyczne stawia prod-10 przed prod-9, a wdrozyc trzeba ten drugi;
+#  - sama data tez nie wystarcza, bo dla tagu lekkiego (git tag bez -a) creatordate to data
+#    COMMITU, wiec kilka tagow na tym samym commicie ma identyczna date i rozstrzyga kolejnosc
+#    przypadkowa. Ostatni --sort jest kluczem glownym: data, a przy remisie wyzszy numer.
+najnowszy_tag() {
+  git -C "$1" for-each-ref --sort=-v:refname --sort=-creatordate \
+    --count=1 --format='%(refname:strip=2)' 'refs/tags/prod-*'
+}
+
+# Pobranie samych tagow: bez zmiany galezi i bez dotykania drzewa roboczego. Bez tego tag
+# utworzony przed chwila nie bylby widoczny i narzedzie klamaloby "nie ma takiego tagu".
+#
+# GIT_TERMINAL_PROMPT=0 i BatchMode: repozytorium moze wymagac poswiadczen, a git bez tego
+# czeka na haslo z terminala, ktorego tu nie ma - wywolanie MCP wisialoby do limitu czasu.
+# Niepowodzenie nie jest bledem: pracujemy wtedy na tym, co jest lokalnie, i mowimy o tym.
+odswiez_tagi() {
+  GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' \
+    timeout 60 git -C "$1" fetch --quiet --tags --force origin 2>/dev/null \
+    || echo "(nie udalo sie odswiezyc tagow - pokazuje to, co jest lokalnie)"
+}
+
+# SHA, ktory wedlug pliku RELEASE dziala teraz. Pierwsze pole, bo RELEASE to "<sha> <czas UTC>".
+wdrozony_sha() {
+  [ -f "$APP/RELEASE" ] || return 1
+  local sha; sha=$(cut -d" " -f1 < "$APP/RELEASE")
+  [[ "$sha" =~ ^[0-9a-f]{7,40}$ ]] || return 1
+  echo "$sha"
+}
+
 
 case "$AKCJA" in
 
@@ -111,6 +182,203 @@ case "$AKCJA" in
   cofnij)
     [ -x "$APP/deploy/wdroz.sh" ] || { echo "Ta strona nie ma skryptu wdrożeniowego."; exit 1; }
     exec timeout "$LIMIT_WDROZENIA" "$APP/deploy/wdroz.sh" --cofnij
+    ;;
+
+  bateria)
+    WARSZTAT=$(ustal_warsztat) || exit 1
+    PHP=$(ustal_php) || exit 1
+    [ -f "$WARSZTAT/tools/bateria.py" ] || { echo "W $WARSZTAT nie ma tools/bateria.py - to nie jest repozytorium z bateria."; exit 1; }
+    [ -d "$WARSZTAT/vendor" ] || { echo "W $WARSZTAT nie ma katalogu vendor. Uruchom tam raz: composer install"; exit 1; }
+    command -v python3 >/dev/null || { echo "Brak python3 - bateria go wymaga."; exit 1; }
+
+    # bateria.py odmawia logu wewnatrz repozytorium i ma racje: log w drzewie roboczym
+    # brudzilby je i sam unieważnialby warunek "czyste drzewo".
+    STEMPEL=$(date -u +%Y%m%d-%H%M%S)
+    LOG="$HOME/logs/bateria/$DOMENA-$STEMPEL.log"
+    mkdir -p "$(dirname "$LOG")"
+
+    echo "Kopia robocza: $WARSZTAT"
+    echo "HEAD:          $(git -C "$WARSZTAT" rev-parse --short HEAD 2>/dev/null || echo nieznany)"
+    echo "PHP:           $PHP"
+    echo "Log:           $LOG"
+    echo
+
+    KOD=0
+    timeout "$LIMIT_BATERII" python3 -I "$WARSZTAT/tools/bateria.py" "$LOG" --php "$PHP" >/dev/null 2>&1 || KOD=$?
+    [ "$KOD" -eq 124 ] && { echo "Bateria przekroczyla limit $LIMIT_BATERII s i zostala przerwana. Werdykt: CZERWONA."; exit 1; }
+
+    PODSUMOWANIE="$LOG.summary.json"
+    # Werdykt czytamy z pliku baterii, nie wyliczamy go tutaj po raz drugi: dwa miejsca
+    # liczace to samo to dwa miejsca, ktore moga sie rozjechac. Zasady: docs/CI.md.
+    [ -f "$PODSUMOWANIE" ] || { echo "Bateria nie zapisala $PODSUMOWANIE (kod $KOD). Werdykt: CZERWONA."; exit 1; }
+
+    python3 -I -c '
+import json, sys
+raport = json.load(open(sys.argv[1], encoding="utf-8"))
+phpunit = raport.get("phpunit")
+phpunit = phpunit if isinstance(phpunit, dict) else {}
+print("Werdykt:       " + str(raport.get("verdict")))
+print("Kod wyjscia:   " + str(raport.get("exit_code")))
+print("Testy:         " + str(phpunit.get("tests", "?")))
+print("Zaliczone:     " + str(phpunit.get("passed", "?")))
+# Pominiete sa wypisywane zawsze, takze gdy jest ich zero. Testy wymagajace MariaDB
+# (R07MysqlTest, R5MysqlWspolbieznoscTest, WiedzaMysqlRankingTest) wpadaja wlasnie tutaj,
+# a zielony werdykt ich NIE poswiadcza - przemilczenie tej liczby zamienialoby
+# "nie sprawdzono" w "sprawdzono i dziala".
+print("Pominiete:     " + str(phpunit.get("skipped", 0)))
+print("HEAD przed:    " + str(raport.get("head_before")))
+print("HEAD po:       " + str(raport.get("head_after")))
+print("Drzewo czyste: " + ("tak" if not raport.get("dirty") else "NIE: " + str(raport.get("dirty"))))
+if int(phpunit.get("skipped", 0) or 0):
+    print()
+    print("Pominiete testy wymagaja MariaDB (docs/CI.md). Bateria ich nie uruchomila,")
+    print("wiec ZIELONA nie jest poswiadczeniem tych przypadkow.")
+print()
+print("Bateria obejmuje PHP. Testy JavaScript, composer audit i npm audit sa poza nia.")
+# Kod wyjscia bierze sie z odczytanego werdyktu, nie z greplowania surowego JSON-a:
+# zmiana formatowania w bateria.py (inne wciecie, brak spacji po dwukropku) cicho
+# zamienialaby kazdy przebieg w czerwony, a tekst wyzej dalej mowilby ZIELONA.
+sys.exit(0 if raport.get("verdict") == "ZIELONA" else 1)
+' "$PODSUMOWANIE"
+    ;;
+
+  podglad_wdrozenia)
+    # Sam odczyt. Nic tu nie dotyka $APP ani bazy - od tego sa wdroz i cofnij.
+    WARSZTAT=$(ustal_warsztat) || exit 1
+    odswiez_tagi "$WARSZTAT"
+
+    TAG=${DODATKOWY:-$(najnowszy_tag "$WARSZTAT")}
+    [ -n "$TAG" ] || { echo "W repozytorium nie ma ani jednego tagu prod-*. Tag jest bramka akceptacji - bez niego nie ma czego wdrazac."; exit 1; }
+    [[ "$TAG" =~ ^prod-[0-9A-Za-z._-]+$ ]] || { echo "Niedozwolony tag."; exit 2; }
+    git -C "$WARSZTAT" rev-parse --verify --quiet "refs/tags/$TAG^{commit}" >/dev/null \
+      || { echo "Nie ma tagu $TAG w repozytorium."; exit 1; }
+
+    echo "Strona:        $DOMENA"
+    echo "Tag:           $TAG ($(git -C "$WARSZTAT" rev-parse --short "refs/tags/$TAG^{commit}"))"
+    echo "Opis tagu:     $(git -C "$WARSZTAT" log -1 --format='%cs %s' "refs/tags/$TAG^{commit}")"
+
+    if ! TERAZ=$(wdrozony_sha); then
+      echo
+      echo "Nie ma $APP/RELEASE z poprawnym SHA - nie wiem, co dziala teraz, wiec nie moge pokazac roznicy."
+      echo "Rozmiar zrodel tagu: $(git -C "$WARSZTAT" archive --format=tar "refs/tags/$TAG" | wc -c) B (bez vendor i node_modules)."
+      exit 0
+    fi
+    echo "Teraz dziala:  $TERAZ (z $APP/RELEASE)"
+
+    if ! git -C "$WARSZTAT" rev-parse --verify --quiet "$TERAZ^{commit}" >/dev/null; then
+      echo
+      echo "Commitu $TERAZ nie ma w kopii roboczej - nie policze roznicy. Odswiez ja (git fetch)."
+      exit 1
+    fi
+    echo
+
+    echo "--- Pliki, ktore sie zmienia ($(git -C "$WARSZTAT" diff --name-only "$TERAZ" "refs/tags/$TAG" | wc -l)) ---"
+    git -C "$WARSZTAT" diff --name-status "$TERAZ" "refs/tags/$TAG" || true
+    echo
+
+    # Migracje wyliczamy z roznicy plikow, a nie z 'migrate:status': status mowi o kodzie,
+    # ktory dziala TERAZ, i nie wie nic o migracjach lezacych w tagu.
+    echo "--- Migracje do uruchomienia ---"
+    MIGRACJE=$(git -C "$WARSZTAT" diff --name-only --diff-filter=A "$TERAZ" "refs/tags/$TAG" -- database/migrations/ || true)
+    if [ -n "$MIGRACJE" ]; then
+      echo "$MIGRACJE"
+      echo
+      echo "To migracje nowe wzgledem wdrozonego commitu. Przed migracja zmieniajaca dane"
+      echo "robi sie zrzut bazy (docs/PRODUKCJA-CURRENT.md, krok 0)."
+    else
+      echo "(brak nowych migracji)"
+    fi
+    echo
+
+    echo "--- .env.example ---"
+    ROZNICA_ENV=$(git -C "$WARSZTAT" diff "$TERAZ" "refs/tags/$TAG" -- .env.example || true)
+    if [ -n "$ROZNICA_ENV" ]; then
+      echo "$ROZNICA_ENV"
+      echo
+      echo "Nowe klucze trzeba dopisac do .env na serwerze PRZED 'artisan optimize'."
+    else
+      echo "(bez zmian)"
+    fi
+    echo
+
+    echo "--- Rozmiar ---"
+    echo "Zrodla tagu:       $(git -C "$WARSZTAT" archive --format=tar "refs/tags/$TAG" | wc -c) B (bez vendor i node_modules)"
+    if git -C "$WARSZTAT" diff --quiet "$TERAZ" "refs/tags/$TAG" -- composer.lock; then
+      echo "composer.lock:     bez zmian - vendor nie musi jechac na serwer"
+    else
+      echo "composer.lock:     ZMIENIONY - paczka musi zawierac vendor, wiec bedzie znacznie wieksza"
+    fi
+    if git -C "$WARSZTAT" diff --quiet "$TERAZ" "refs/tags/$TAG" -- package-lock.json; then
+      echo "package-lock.json: bez zmian"
+    else
+      echo "package-lock.json: ZMIENIONY - front-end trzeba zbudowac od nowa"
+    fi
+    echo
+    echo "To byl sam podglad. Nic nie zostalo zmienione."
+    ;;
+
+  przygotuj_paczke)
+    WARSZTAT=$(ustal_warsztat) || exit 1
+    PHP=$(ustal_php) || exit 1
+    command -v composer >/dev/null || { echo "Brak programu composer na tym koncie."; exit 1; }
+
+    # Te same tagi co podglad: inaczej podglad pokazywalby tag, ktorego budowa nie znajduje.
+    odswiez_tagi "$WARSZTAT"
+
+    TAG=${DODATKOWY:-$(najnowszy_tag "$WARSZTAT")}
+    [ -n "$TAG" ] || { echo "W repozytorium nie ma ani jednego tagu prod-*. Tag jest bramka akceptacji."; exit 1; }
+    [[ "$TAG" =~ ^prod-[0-9A-Za-z._-]+$ ]] || { echo "Niedozwolony tag."; exit 2; }
+    git -C "$WARSZTAT" rev-parse --verify --quiet "refs/tags/$TAG^{commit}" >/dev/null \
+      || { echo "Nie ma tagu $TAG w repozytorium."; exit 1; }
+
+    STEMPEL=$(date -u +%Y%m%d-%H%M%S)
+    CEL="$HOME/paczki/$DOMENA/$TAG-$STEMPEL"
+    # Budujemy OBOK dzialajacej aplikacji. Nic z tego katalogu nie trafia do $APP - podmiany
+    # dokonuje dopiero wdroz, po zatwierdzeniu przez czlowieka.
+    mkdir -p "$CEL"
+    git -C "$WARSZTAT" archive --format=tar "refs/tags/$TAG" | tar -xf - -C "$CEL"
+
+    echo "Tag:     $TAG ($(git -C "$WARSZTAT" rev-parse "refs/tags/$TAG^{commit}"))"
+    echo "Katalog: $CEL"
+    echo "PHP:     $PHP"
+    echo
+
+    buduj() {
+      echo "==> $1"
+      shift
+      if ! timeout "$LIMIT_BUDOWY" "$@" >/dev/null 2>&1; then
+        echo "Krok nie powiodl sie. Paczka NIE jest gotowa; katalog $CEL zostaje do obejrzenia." >&2
+        return 1
+      fi
+    }
+
+    cd "$CEL"
+    buduj "composer install --no-dev --optimize-autoloader" \
+      composer install --no-dev --optimize-autoloader --no-interaction --no-progress || exit 1
+    buduj "artisan filament:assets" "$PHP" artisan filament:assets || exit 1
+    if [ -f package.json ]; then
+      if command -v npm >/dev/null; then
+        buduj "npm ci" npm ci --no-audit --no-fund || exit 1
+        buduj "npm run build" npm run build || exit 1
+      else
+        echo "(brak npm - front-end nie zostal zbudowany; paczka jest NIEKOMPLETNA)"
+      fi
+    fi
+    echo
+
+    # Sumy liczymy po budowie, bo dopiero wtedy paczka jest tym, co pojedzie na serwer.
+    # node_modules zostaje w katalogu, ale do sum i do paczki nie wchodzi.
+    find . -type f -not -path './node_modules/*' -print0 \
+      | sort -z | xargs -0 sha256sum > "$CEL.sha256"
+    tar --exclude=./node_modules -czf "$CEL.tgz" .
+
+    echo "Plikow:       $(wc -l < "$CEL.sha256")"
+    echo "Paczka:       $CEL.tgz ($(wc -c < "$CEL.tgz") B)"
+    echo "Sumy:         $CEL.sha256"
+    echo "SHA-256 tgz:  $(sha256sum "$CEL.tgz" | cut -d' ' -f1)"
+    echo
+    echo "Dzialajaca aplikacja nie zostala tknieta. Wdrozenie to osobny krok (wdroz) i wymaga"
+    echo "zatwierdzonego tagu prod-*."
     ;;
 
   purge)
