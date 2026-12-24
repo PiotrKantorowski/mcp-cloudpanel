@@ -33,7 +33,7 @@ EOF
   chmod +x "$UDAJ/bin/sudo"; export PATH="$UDAJ/bin:$PATH"
   cp "$KORZEN/instalacja/sudoers.przyklad" "$UDAJ/etc/sudoers.d/mcp"
 }
-uruchom() { (cd "$UDAJ/repo" && MCP_PROBA=1 bash instalacja/aktualizuj.sh "$@" 2>&1); }
+uruchom() { (cd "$UDAJ/repo" && bash instalacja/aktualizuj.sh "$@" 2>&1); }
 
 echo "--- pierwsza instalacja ---"
 przygotuj
@@ -75,12 +75,26 @@ spr "ostrzega o przecinku na koncu"       "nie moze konczyc sie przecinkiem" "$W
 spr "konczy bledem, a nie cisza"          "1" "$(uruchom >/dev/null 2>&1; echo $?)"
 spr "NIE nadpisal sudoers"                "nie ma" "$(grep -q 'przyklad-sklep' "$UDAJ/etc/sudoers.d/mcp" && echo nadpisal || echo "nie ma")"
 
-echo "--- blokada przed uruchomieniem jako root ---"
+echo "--- konto administracyjne kontra konto MCP ---"
+# Dawniej skrypt odmawial rootowi i kazal isc z konta MCP. To bylo odwrotnie niz trzeba:
+# konto MCP ma sudo celowo waskie i tego zadania nie wykona.
 przygotuj
-spr "bez MCP_PROBA root jest odrzucany" "Nie uruchamiaj tego jako root" \
-  "$(cd "$UDAJ/repo" && bash instalacja/aktualizuj.sh 2>&1)"
-spr "i nic nie instaluje"               "nie ma" \
-  "$([ -e "$UDAJ/usr/local/libexec/mcp-akcja" ] && echo jest || echo "nie ma")"
+W=$(uruchom --sprawdz)
+spr "root jest w porzadku"  "=== mcp-akcja ===" "$W"
+
+# Konto bez sudo bez hasla: atrapa odmawia "sudo -n".
+przygotuj
+cat > "$UDAJ/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+[ "$1" = "-n" ] && exit 1
+exit 1
+EOF
+chmod +x "$UDAJ/bin/sudo"
+W=$( (cd "$UDAJ/repo" && su_udaje=1 bash -c 'id() { [ "$1" = "-u" ] && echo 1000 || echo probny; }; export -f id; bash instalacja/aktualizuj.sh --sprawdz' ) 2>&1 || true)
+spr "konto bez sudo dostaje jasny powod" "nie ma sudo bez hasla" "$W"
+spr "i wskazanie, gdzie to sprawdzic"    "sudo -l -U" "$W"
+spr "a nie kaze isc z konta MCP"         "nie ma" \
+  "$(printf '%s' "$W" | grep -qi "z konta serwera MCP" && echo "jest" || echo "nie ma")"
 
 echo "--- sudoers z bledem skladni ---"
 przygotuj; echo "ZEPSUTE" >> "$UDAJ/etc/sudoers.d/mcp"

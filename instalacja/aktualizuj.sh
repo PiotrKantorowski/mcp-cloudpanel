@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # Aktualizacja serwera MCP na serwerze, po "git pull" w ~/apps/serwer-mcp.
-# Uruchamiasz jako konto serwera MCP (to z prawem sudo), NIE jako root.
+#
+# URUCHAMIASZ Z KONTA ADMINISTRACYJNEGO (pelne sudo albo root), NIE z konta serwera MCP.
+# Wczesniej stalo tu, ze ma to isc z konta MCP "tego z prawem sudo" - i to bylo zle.
+# Konto MCP z zalozenia ma sudo waskie: na zywym serwerze "sudo -l" pokazuje tam wylacznie
+# clpctlWrapper i kilka akcji odczytu mcp-akcja. Gdyby moglo zainstalowac egzekutora albo
+# przeczytac /etc/sudoers.d/mcp, podzial na trzy poziomy uprawnien bylby ozdoba.
 #
 #   instalacja/aktualizuj.sh            instaluje nowy mcp-akcja, sprawdza sudoers
 #   instalacja/aktualizuj.sh --sprawdz  tylko raportuje, niczego nie zmienia
@@ -20,12 +25,24 @@ SUDOERS=/etc/sudoers.d/mcp
 SPRAWDZ=${1:-}
 
 [ -r "$ZRODLO" ] || { echo "Nie widze $ZRODLO - uruchom to z katalogu repozytorium." >&2; exit 2; }
-# Jako root pliki wyszlyby z wlasnoscia roota z pominieciem sudo, a sens tego podzialu polega
-# na tym, ze konto serwera MCP samo nie moze nadpisac egzekutora. MCP_PROBA istnieje wylacznie
-# dla testy/proba-aktualizuj.sh (w kontenerze nie ma zwyklego uzytkownika) i omija TYLKO to
-# sprawdzenie - kontrola skladni, sum i nietykalnosc sudoers obowiazuja tak samo.
-if [ "$(id -u)" -eq 0 ] && [ -z "${MCP_PROBA:-}" ]; then
-  echo "Nie uruchamiaj tego jako root - ma dzialac z konta serwera MCP." >&2; exit 2
+
+# Sprawdzamy od razu, czy to konto w ogole moze zrobic to, po co skrypt istnieje. Bez tego
+# pierwszym objawem bylo "sudo: a password is required" albo cicha odmowa w polowie roboty,
+# po czym czlowiek szukal bledu w sudoers zamiast zauwazyc, ze siedzi na niewlasciwym koncie.
+if [ "$(id -u)" -ne 0 ] && ! sudo -n true 2>/dev/null; then
+  cat >&2 <<KONIEC
+To konto ($(id -un)) nie ma sudo bez hasla, wiec nie zainstaluje egzekutora
+ani nie przeczyta $SUDOERS.
+
+Uruchom to z konta administracyjnego serwera albo jako root. Konto serwera MCP
+sie do tego NIE nadaje i nie ma sie nadawac: jego sudo jest celowo waskie
+(clpctlWrapper plus akcje odczytu mcp-akcja). Sprawdzisz to przez:
+
+  sudo -l -U <konto-mcp>
+
+Jesli masz sudo z haslem, uruchom najpierw "sudo -v", potem ten skrypt.
+KONIEC
+  exit 2
 fi
 
 echo "=== mcp-akcja ==="
@@ -86,5 +103,5 @@ else
 fi
 
 echo
-echo "Gotowe. Sprawdz jeszcze reguly: sudo -l -U \$(id -un)"
+echo "Gotowe. Sprawdz reguly konta MCP: sudo -l -U <konto-mcp>"
 echo "Nastepny krok: przygotuj_paczke przez MCP. Dopiero po nim tag prod-* i wdroz."
