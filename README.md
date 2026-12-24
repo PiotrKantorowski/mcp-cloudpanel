@@ -124,7 +124,12 @@ i kilka tagów na jednym commicie ma datę identyczną.
 
 #### `przygotuj_paczke`
 
-Buduje **obok** działającej aplikacji, do `~/paczki/<domena>/<tag>-<stempel>`:
+Buduje **obok** działającej aplikacji, do `~/paczki/<domena>/<tag>-<stempel>` — dokładnie tam,
+gdzie szuka jej `deploy/wdroz.sh`. Do paczki trafia też `.commit` z SHA wydania; bez niego
+`wdroz.sh` odmawia, bo nie miałby czego wpisać do `$APP/RELEASE`. `node_modules` są kasowane
+po zbudowaniu front-endu — na produkcji nie mają po co być.
+
+Kroki:
 `git archive` tagu, `composer install --no-dev --optimize-autoloader`,
 `php artisan filament:assets`, a przy obecnym `package.json` także `npm ci`
 i `npm run build`. Zwraca ścieżkę, `*.tgz`, plik `*.sha256` ze wszystkimi plikami
@@ -340,7 +345,7 @@ testy/uruchom.sh
 
 Buduje piaskownicę w katalogu tymczasowym: serwer PHP na pętli zwrotnej, atrapa `sudo`
 i atrapa wykonawcy, własny plik tokenów. Przechodzi przez pełny przepływ OAuth, protokół
-MCP i przypadki brzegowe — 148 prób. Niczego nie instaluje i niczego nie dotyka poza
+MCP i przypadki brzegowe — 151 prób. Niczego nie instaluje i niczego nie dotyka poza
 własnym katalogiem tymczasowym.
 
 Ostatni zestaw (`proba-akcja.sh`) nie korzysta z serwera HTTP: stawia własny `HOME`
@@ -440,6 +445,11 @@ zastrzeżony dla planu Business i wyżej.
   z opisu narzędzia nie ma w tym serwerze żadnej implementacji — `mcp-akcja` przekazuje
   tag dalej i nic poza tym. Dopóki `deploy/wdroz.sh` nie powstanie, pełną drogę pokrywają
   `bateria`, `podglad_wdrozenia` i `przygotuj_paczke`, a ostatni krok zostaje ręczny.
+- **`przygotuj_paczke` uruchamia Composera na koncie strony, a `docs/WDROZENIE.md:59`
+  w repozytorium aplikacji mówi, że Composer na serwerze nie działa.** Jeśli to nadal prawda,
+  paczki trzeba budować gdzie indziej i wgrywać do `~/paczki/<domena>/`, a `przygotuj_paczke`
+  wymaga przerobienia. Pierwsze uruchomienie na serwerze to rozstrzyga - i zawodzi głośno,
+  poza oknem serwisowym, z nietkniętą produkcją.
 - `przygotuj_paczke` i `bateria` nie były uruchomione na żywym serwerze — testy chodzą
   na atrapach PHP 8.4, Composera i npm, bo maszyny testowej z PHP 8.4 nie było.
   Pierwsze uruchomienie na koncie strony trzeba obejrzeć.

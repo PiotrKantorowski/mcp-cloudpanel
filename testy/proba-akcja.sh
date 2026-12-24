@@ -188,6 +188,14 @@ spr "nieudane odswiezenie tagow jest zglaszane"  "nie udalo sie odswiezyc tagow"
 spr "i mimo to paczka powstaje"                  "SHA-256 tgz:" "$W"
 spr "paczka faktycznie powstala"         "jest" "$(ls "$HOME/paczki/$DOM"/prod-1-*.tgz >/dev/null 2>&1 && echo jest || echo brak)"
 spr "sumy faktycznie powstaly"           "jest" "$(ls "$HOME/paczki/$DOM"/prod-1-*.sha256 >/dev/null 2>&1 && echo jest || echo brak)"
+# deploy/wdroz.sh bez .commit odmawia wdrozenia - z niego bierze sie wpis w $APP/RELEASE.
+# -type d, bo obok katalogu paczki leza prod-1-*.tgz i prod-1-*.sha256 i zwykly glob
+# zlapalby plik zamiast katalogu.
+KAT=$(find "$HOME/paczki/$DOM" -maxdepth 1 -type d -name 'prod-1-*' | tail -1)
+SHA_TAGU=$(git -C "$WARSZTAT" rev-parse "refs/tags/prod-1^{commit}")
+spr "paczka niesie SHA wydania w .commit" "$SHA_TAGU" "$(cat "$KAT/.commit" 2>/dev/null || echo brak)"
+spr "SHA wydania wchodzi do sum kontrolnych" ".commit" "$(cat "$KAT.sha256")"
+nie_ma "node_modules nie zostaje w paczce" "node_modules" "$(ls -a "$KAT")"
 nie_ma "budowa nie dotknela aplikacji"   "nowa_tabela" "$(ls -R "$APP")"
 spr "aplikacja nadal ma stary RELEASE"   "$BAZOWY" "$(cat "$APP/RELEASE")"
 

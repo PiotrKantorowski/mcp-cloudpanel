@@ -337,6 +337,10 @@ sys.exit(0 if raport.get("verdict") == "ZIELONA" else 1)
     # dokonuje dopiero wdroz, po zatwierdzeniu przez czlowieka.
     mkdir -p "$CEL"
     git -C "$WARSZTAT" archive --format=tar "refs/tags/$TAG" | tar -xf - -C "$CEL"
+    # SHA wydania w paczce. deploy/wdroz.sh wpisuje go potem do $APP/RELEASE i bez tego pliku
+    # odmawia wdrozenia: RELEASE z nazwy katalogu albo z biezacego HEAD bylby zgadywaniem,
+    # a to wlasnie ten plik odpowiada na pytanie "co dokladnie dziala na produkcji".
+    git -C "$WARSZTAT" rev-parse "refs/tags/$TAG^{commit}" > "$CEL/.commit"
 
     echo "Tag:     $TAG ($(git -C "$WARSZTAT" rev-parse "refs/tags/$TAG^{commit}"))"
     echo "Katalog: $CEL"
@@ -366,11 +370,15 @@ sys.exit(0 if raport.get("verdict") == "ZIELONA" else 1)
     fi
     echo
 
+    # node_modules sa potrzebne tylko do budowania front-endu i po nim nie maja po co
+    # istniec: to setki megabajtow na koncie strony, ktore przy pomylce w wykluczeniach
+    # pojechalyby na produkcje. Kasujemy je zanim policzymy sumy, zeby paczka i jej opis
+    # opisywaly to samo.
+    rm -rf "${CEL:?}/node_modules"
+
     # Sumy liczymy po budowie, bo dopiero wtedy paczka jest tym, co pojedzie na serwer.
-    # node_modules zostaje w katalogu, ale do sum i do paczki nie wchodzi.
-    find . -type f -not -path './node_modules/*' -print0 \
-      | sort -z | xargs -0 sha256sum > "$CEL.sha256"
-    tar --exclude=./node_modules -czf "$CEL.tgz" .
+    find . -type f -print0 | sort -z | xargs -0 sha256sum > "$CEL.sha256"
+    tar -czf "$CEL.tgz" .
 
     echo "Plikow:       $(wc -l < "$CEL.sha256")"
     echo "Paczka:       $CEL.tgz ($(wc -c < "$CEL.tgz") B)"
