@@ -464,13 +464,15 @@ zastrzeżony dla planu Business i wyżej.
   z opisu narzędzia nie ma w tym serwerze żadnej implementacji — `mcp-akcja` przekazuje
   tag dalej i nic poza tym. Dopóki `deploy/wdroz.sh` nie powstanie, pełną drogę pokrywają
   `bateria`, `podglad_wdrozenia` i `przygotuj_paczke`, a ostatni krok zostaje ręczny.
-- **„Composer na serwerze nie działa" (`docs/WDROZENIE.md:59`) to najprawdopodobniej zła
-  wersja PHP, nie ograniczenie serwera.** Composer startuje przez `#!/usr/bin/env php`, czyli
+- **„Composer na serwerze nie działa" (`docs/WDROZENIE.md`) to zła wersja PHP, nie ograniczenie
+  serwera — sprawdzone 24.12.2026.** Pod PHP 8.3.6 `composer install --no-dev --dry-run` kończy
+  się „Your lock file does not contain a compatible set of packages" z listą pakietów
+  wymagających `>=8.4.1`. Composer startuje przez `#!/usr/bin/env php`, czyli
   bierze pierwsze `php` z `PATH`; domyślne na tym serwerze nie jest 8.4 (po to istnieje
   `ustal_php`), a zależności aplikacji wymagają `>=8.4.1`. Ten sam objaw opisuje
   `docs/AUDYT_PR9_2026-10-25.md` po stronie CI - przyczyną było PHP 8.3. `przygotuj_paczke`
-  podkłada teraz 8.4 jako `php`, więc powinno działać; **nie jest to jeszcze potwierdzone na
-  żywym serwerze**. Gdyby mimo to zawiodło, dziennik budowy (`<paczka>.budowa.log`) poda powód.
+  podkłada teraz 8.4 jako `php`. Udowodniona jest przyczyna odmowy pod 8.3, nie powodzenie pod
+  8.4 — **na żywym serwerze nic nie było uruchamiane**. Gdyby mimo to zawiodło, dziennik budowy (`<paczka>.budowa.log`) poda powód.
 - **`przygotuj_paczke` buduje na koncie strony**, czyli Composer i npm chodzą jako użytkownik
   będący właścicielem żywych plików, `.env` i `storage`. Rozdział „wdroz tylko podmienia pliki"
   jest przez to częściowo pozorny. Docelowo budowanie należy przenieść na osobne konto.
