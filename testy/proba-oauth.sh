@@ -82,9 +82,11 @@ spr "naglowek WWW-Authenticate wskazuje metadane" 'resource_metadata=' \
 spr "initialize uzgadnia wersje klienta" '"protocolVersion":"2025-03-26"' \
   "$(mcp "$AT" '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}')"
 LISTA=$(mcp "$AT" '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
-spr "tools/list ma 7 narzedzi" '"purge"' "$LISTA"
+spr "tools/list ma komplet narzedzi" '"purge"' "$LISTA"
 ILE=$(echo "$LISTA" | php -r '$d=json_decode(stream_get_contents(STDIN),true);echo count($d["result"]["tools"]??[]);')
-spr "dokladnie 7" "7" "$ILE"
+# Liczba pilnuje, zeby narzedzie nie wyparowalo po cichu z listy ani sie na niej nie pojawilo
+# bez testu. Rosnie razem z NARZEDZIA w serwer/narzedzia.php.
+spr "dokladnie 10" "10" "$ILE"
 spr "token osobisty dziala tez wprost" '"result"' "$(mcp "$TOK" '{"jsonrpc":"2.0","id":3,"method":"tools/list"}')"
 spr "wdroz na stronie bez zapisu odrzucony" 'wyłączony zapis' \
   "$(mcp "$AT" '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"wdroz","arguments":{"domena":"blog.przyklad.pl"}}}')"

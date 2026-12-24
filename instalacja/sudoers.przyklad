@@ -2,7 +2,7 @@
 # Listy kont muszą się zgadzać z serwer/konfiguracja.php.
 #
 # Trzy poziomy, celowo rozdzielone:
-#   ODCZYT - wszystkie strony, ale tylko akcje status/crony,
+#   ODCZYT - wszystkie strony, ale tylko akcje nic nie zmieniające,
 #   LOGI   - akcja logi, wyłącznie konta z listy STRONY_LOGI,
 #   ZAPIS  - pełny zestaw akcji, wyłącznie konta z listy STRONY_ZAPIS.
 #
@@ -15,13 +15,26 @@ Runas_Alias STRONY_LOGI = przyklad-sklep
 
 Runas_Alias STRONY_ZAPIS = przyklad-sklep
 
-# Odczyt: akcja musi być jedną z dwóch. Pozostałe argumenty sprawdza sam program.
+# Odczyt: akcja musi być jedną z wymienionych. Pozostałe argumenty sprawdza sam program.
+#
+# bateria i podglad_wdrozenia są tutaj, a nie w MCP_ZAPIS, i to jest celowe: na tym polega
+# podział, w którym agent sprawdza i opisuje, a człowiek zatwierdza. Gdyby wymagały konta
+# z listy STRONY_ZAPIS, miałyby te same uprawnienia co wdrożenie i nie dawałyby nic nowego.
+# Żadna z nich nie dotyka działającej aplikacji ani bazy.
+#
+# bateria uruchamia pełny zestaw testów, czyli kilka minut procesora. Jeśli to za szeroko
+# dla wszystkich stron, przenieś ją do osobnego Runas_Alias z węższą listą kont - serwer MCP
+# i tak sprawdza uprawnienia po swojej stronie, więc zawężenie tutaj niczego nie zepsuje.
 Cmnd_Alias MCP_ODCZYT = /usr/local/libexec/mcp-akcja status *, \
-                        /usr/local/libexec/mcp-akcja crony *
+                        /usr/local/libexec/mcp-akcja crony *, \
+                        /usr/local/libexec/mcp-akcja bateria *, \
+                        /usr/local/libexec/mcp-akcja podglad_wdrozenia *
 
 Cmnd_Alias MCP_LOGI = /usr/local/libexec/mcp-akcja logi *
 
-# Zapis: pełny zestaw, ale tylko na kontach STRONY_ZAPIS.
+# Zapis: pełny zestaw (wdroz, cofnij, purge, przygotuj_paczke), tylko na kontach STRONY_ZAPIS.
+# przygotuj_paczke jest tu dlatego, że buduje z manifestów wskazanego tagu, a composer i npm
+# uruchamiają skrypty cyklu życia z tych manifestów - to wykonanie cudzego kodu na koncie strony.
 Cmnd_Alias MCP_ZAPIS = /usr/local/libexec/mcp-akcja
 
 mcp ALL=(STRONY_ODCZYT) NOPASSWD: MCP_ODCZYT

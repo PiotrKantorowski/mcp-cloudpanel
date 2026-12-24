@@ -6,13 +6,31 @@ const WERSJE_PROTOKOLU = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
 // Akcje tylko do odczytu wolno wywołać na każdej stronie.
 // Akcje zapisujące - wyłącznie tam, gdzie konfiguracja ma 'zapis' => true.
-const AKCJE_ZAPISU = ['wdroz', 'cofnij', 'purge'];
+// przygotuj_paczke jest tu celowo, choc nie dotyka dzialajacej aplikacji: buduje z manifestow
+// WSKAZANEGO TAGU, a composer i npm uruchamiaja skrypty cyklu zycia z tych manifestow. To zdalne
+// wykonanie kodu na koncie strony - gate taki sam jak dla wdrozenia.
+// bateria i podglad_wdrozenia zostaja po stronie odczytu: na tym polega podzial, w ktorym agent
+// przygotowuje i sprawdza, a czlowiek zatwierdza. Gdyby wymagaly 'zapis', nie bylyby do niczego.
+const AKCJE_ZAPISU = ['wdroz', 'cofnij', 'purge', 'przygotuj_paczke'];
 
 // Pełna lista narzędzi. Nazwa spoza niej nie ma prawa dojść do sudo - inaczej
 // każda akcja dopisana kiedyś do mcp-akcja staje się od razu wywoływalna z sieci,
 // i to z pominięciem sprawdzenia 'zapis'.
-const NARZEDZIA = ['strony', 'status', 'logi', 'crony', 'wdroz', 'cofnij', 'purge'];
+const NARZEDZIA = ['strony', 'status', 'logi', 'crony', 'wdroz', 'cofnij', 'purge',
+                   'bateria', 'podglad_wdrozenia', 'przygotuj_paczke'];
 const RODZAJE_LOGU = ['laravel', 'nginx', 'php', 'wdrozenia'];
+
+// Tag prod-* jest bramka akceptacji czlowieka i pozostaje nia takze dla narzedzi przygotowawczych:
+// budowanie paczki z dowolnego refa omijaloby ja tylnymi drzwiami. Wzorzec stoi w jednym miejscu,
+// bo rozjechany duplikat to najcichszy sposob na obejscie tej bramki.
+const WZORZEC_TAGU = '^prod-[0-9A-Za-z._-]+$';
+
+// Narzedzia, ktore przyjmuja tag. Lista jest osobna od AKCJE_ZAPISU, bo podglad tagu niczego
+// nie zmienia, a mimo to musi sprawdzic tag tak samo surowo - trafia on do polecenia gita.
+const AKCJE_Z_TAGIEM = ['wdroz', 'podglad_wdrozenia', 'przygotuj_paczke'];
+
+// Narzedzia wymagajace aplikacji Laravela z repozytorium gita i Composerem.
+const AKCJE_LARAVELA = ['bateria', 'podglad_wdrozenia', 'przygotuj_paczke'];
 
 // Czy ta osoba w ogóle widzi tę stronę.
 function wolno_strone(array $upr, string $domena): bool {
@@ -76,7 +94,7 @@ function lista_narzedzi(array $konf, array $upr): array {
                            . 'dowolnym kroku sam przywraca stan sprzed wdrożenia.',
             'inputSchema' => ['type' => 'object', 'required' => ['domena'], 'properties' => [
                 'domena' => $domena($zapisywalne),
-                'tag'    => ['type' => 'string', 'pattern' => '^prod-[0-9A-Za-z._-]+$',
+                'tag'    => ['type' => 'string', 'pattern' => WZORZEC_TAGU,
                              'description' => 'Który tag wdrożyć. Pominięty: najnowszy prod-*.'],
             ]],
         ],
@@ -85,6 +103,37 @@ function lista_narzedzi(array $konf, array $upr): array {
             'description' => 'Przywraca stan sprzed ostatniego wdrożenia, razem z bazą.',
             'inputSchema' => ['type' => 'object', 'required' => ['domena'],
                 'properties' => ['domena' => $domena($zapisywalne)]],
+        ],
+        [
+            'name' => 'bateria',
+            'description' => 'Uruchamia bramkę jakości (tools/bateria.py) w kopii roboczej strony, '
+                           . 'nie na działającej aplikacji. Zwraca werdykt ZIELONA albo CZERWONA, '
+                           . 'liczbę testów zaliczonych i pominiętych oraz ścieżkę logu. '
+                           . 'Trwa kilka minut. Niczego nie wdraża.',
+            'inputSchema' => ['type' => 'object', 'required' => ['domena'],
+                'properties' => ['domena' => $domena($domeny)]],
+        ],
+        [
+            'name' => 'podglad_wdrozenia',
+            'description' => 'Co zmieniłoby wdrożenie tagu: pliki, migracje do uruchomienia, '
+                           . 'różnica w .env.example i rozmiar paczki. Sam odczyt - '
+                           . 'nie dotyka działającej aplikacji ani bazy.',
+            'inputSchema' => ['type' => 'object', 'required' => ['domena'], 'properties' => [
+                'domena' => $domena($domeny),
+                'tag'    => ['type' => 'string', 'pattern' => WZORZEC_TAGU,
+                             'description' => 'Który tag obejrzeć. Pominięty: najnowszy prod-*.'],
+            ]],
+        ],
+        [
+            'name' => 'przygotuj_paczke',
+            'description' => 'Buduje paczkę wdrożeniową tagu do katalogu tymczasowego: zależności '
+                           . 'Composera bez dev, zasoby Filamenta, front-end. Nie podmienia '
+                           . 'działającej aplikacji. Zwraca ścieżkę i sumy kontrolne.',
+            'inputSchema' => ['type' => 'object', 'required' => ['domena'], 'properties' => [
+                'domena' => $domena($zapisywalne),
+                'tag'    => ['type' => 'string', 'pattern' => WZORZEC_TAGU,
+                             'description' => 'Który tag zbudować. Pominięty: najnowszy prod-*.'],
+            ]],
         ],
         [
             'name' => 'purge',
@@ -146,6 +195,15 @@ function wykonaj_narzedzie(array $konf, string $nazwa, array $arg, array $upr): 
         );
     }
 
+    // Bramka, podglad i budowa paczki zakladaja repozytorium gita, Composera i artisana.
+    // Na zwyklej stronie PHP albo WordPressie nie maja sensu i lepiej powiedziec to tutaj,
+    // niz zostawic cztery minuty czekania i blad z wnetrza wykonawcy.
+    if (in_array($nazwa, AKCJE_LARAVELA, true) && $strona['rodzaj'] !== 'laravel') {
+        throw new InvalidArgumentException(
+            "Narzędzie $nazwa działa tylko na aplikacjach Laravela, a $domena to "
+            . $strona['rodzaj'] . '.');
+    }
+
     if ($nazwa === 'logi' && !($strona['logi'] ?? false)) {
         throw new InvalidArgumentException(
             "Strona $domena ma wyłączone logi, bo mogą zawierać dane klientów. "
@@ -157,18 +215,19 @@ function wykonaj_narzedzie(array $konf, string $nazwa, array $arg, array $upr): 
     if ($nazwa === 'logi' && !in_array($arg['rodzaj'] ?? 'laravel', RODZAJE_LOGU, true)) {
         throw new InvalidArgumentException('Nieznany rodzaj logu.');
     }
-    if ($nazwa === 'wdroz' && isset($arg['tag']) && !is_string($arg['tag'])) {
+    if (in_array($nazwa, AKCJE_Z_TAGIEM, true) && isset($arg['tag']) && !is_string($arg['tag'])) {
         throw new InvalidArgumentException('Tag ma być napisem.');
     }
 
-    $dodatkowy = match ($nazwa) {
+    $dodatkowy = match (true) {
         // Zakres z opisu narzędzia egzekwujemy tutaj, a nie dopiero w wykonawcy.
-        'logi'  => ($arg['rodzaj'] ?? 'laravel') . ':' . max(1, min(200, (int) ($arg['linie'] ?? 50))),
-        'wdroz' => (string) ($arg['tag'] ?? ''),
+        $nazwa === 'logi' => ($arg['rodzaj'] ?? 'laravel') . ':' . max(1, min(200, (int) ($arg['linie'] ?? 50))),
+        in_array($nazwa, AKCJE_Z_TAGIEM, true) => (string) ($arg['tag'] ?? ''),
         default => '',
     };
 
-    if ($nazwa === 'wdroz' && $dodatkowy !== '' && !preg_match('/^prod-[0-9A-Za-z._-]+$/', $dodatkowy)) {
+    if (in_array($nazwa, AKCJE_Z_TAGIEM, true) && $dodatkowy !== ''
+        && !preg_match('/' . WZORZEC_TAGU . '/', $dodatkowy)) {
         throw new InvalidArgumentException("Tag '$dodatkowy' nie wygląda na tag wdrożeniowy prod-*.");
     }
 
