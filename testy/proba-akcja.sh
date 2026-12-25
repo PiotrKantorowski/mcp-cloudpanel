@@ -229,6 +229,56 @@ rm -f "$HOME/ZEPSUJ_COMPOSER"
 nie_ma "budowa nie dotknela aplikacji"   "nowa_tabela" "$(ls -R "$APP")"
 spr "aplikacja nadal ma stary RELEASE"   "$BAZOWY" "$(cat "$APP/RELEASE")"
 
+echo "--- oznacz ---"
+# Prawdziwe zdalne repozytorium (gole, na dysku), zeby sprawdzic wysylke tagu, a nie jej atrape.
+ZDALNE="$PIASEK/zdalne.git"
+git init -q --bare "$ZDALNE"
+git -C "$WARSZTAT" remote add origin "$ZDALNE"
+git -C "$WARSZTAT" push -q origin main --tags
+zdalny() { git -C "$ZDALNE" rev-parse --verify --quiet "refs/tags/$1^{commit}" || echo brak; }
+echo "<?php // trzeci" > "$WARSZTAT/plik.php"; git -C "$WARSZTAT" commit -qam "trzeci"
+TRZECI=$(git -C "$WARSZTAT" rev-parse HEAD)
+spr "commit spoza zdalnej galezi glownej odrzucony" "nie jest na galezi main" "$(uruchom oznacz "$TRZECI")"
+git -C "$WARSZTAT" push -q origin main
+DZIEN=$(TZ=Europe/Warsaw date +%Y%m%d)
+W=$(uruchom oznacz "$TRZECI")
+spr "nadaje nazwe z data i numerem"         "Tag:      prod-$DZIEN-1" "$W"
+spr "tag dotarl do zdalnego repozytorium"   "$TRZECI" "$(zdalny "prod-$DZIEN-1")"
+spr "mowi, ile commitow dojdzie"            "Dojdzie:  2 commitow" "$W"
+spr "mowi, ze nic nie wdrozyl"              "Nic nie zostalo wdrozone" "$W"
+spr "tag jest opisany, nie lekki"           "tag" "$(git -C "$ZDALNE" cat-file -t "refs/tags/prod-$DZIEN-1")"
+spr "podglad bierze nowy tag jako najnowszy" "prod-$DZIEN-1" "$(uruchom podglad_wdrozenia)"
+spr "drugi raz ten sam commit: bez nowego tagu" "ma juz tag prod-$DZIEN-1" "$(uruchom oznacz "$TRZECI")"
+spr "i zdalnie nadal nie ma drugiego"       "brak" "$(zdalny "prod-$DZIEN-2")"
+
+echo "<?php // czwarty" > "$WARSZTAT/plik.php"; git -C "$WARSZTAT" commit -qam "czwarty"; git -C "$WARSZTAT" push -q origin main
+CZWARTY=$(git -C "$WARSZTAT" rev-parse HEAD)
+spr "istniejacy tag nie jest przesuwany"    "nie przesuwam" "$(uruchom oznacz "$CZWARTY:prod-$DZIEN-1")"
+spr "i nadal wskazuje poprzedni commit"     "$TRZECI" "$(zdalny "prod-$DZIEN-1")"
+spr "nazwa galezi odrzucona"                "Niedozwolony commit" "$(uruchom oznacz main)"
+spr "tag spoza wzorca odrzucony"            "Niedozwolony tag" "$(uruchom oznacz "$CZWARTY:v1")"
+spr "nieznany commit odrzucony"             "Nie ma commitu" "$(uruchom oznacz 0123456789abcdef0123456789abcdef01234567)"
+
+# Zdalne odmawia zapisu: tag nie moze zostac lokalnie, bo przygotuj_paczke uznaloby go za zgode.
+printf '#!/bin/sh\necho "klucz tylko do odczytu" >&2; exit 1\n' > "$ZDALNE/hooks/pre-receive"; chmod +x "$ZDALNE/hooks/pre-receive"
+W=$(uruchom oznacz "$CZWARTY"); KOD=$?
+spr "odmowa zdalnego jest bledem"           "1" "$KOD"
+spr "odmowa podaje powod"                   "klucz tylko do odczytu" "$W"
+spr "lokalny tag po odmowie usuniety"       "brak" "$(git -C "$WARSZTAT" rev-parse --verify --quiet "refs/tags/prod-$DZIEN-2" || echo brak)"
+rm -f "$ZDALNE/hooks/pre-receive"
+
+spr "kolejny commit dostaje kolejny numer"  "Tag:      prod-$DZIEN-2" "$(uruchom oznacz "${CZWARTY:0:10}")"
+
+echo "<?php // piaty" > "$WARSZTAT/plik.php"; git -C "$WARSZTAT" commit -qam "piaty"; git -C "$WARSZTAT" push -q origin main
+PIATY=$(git -C "$WARSZTAT" rev-parse HEAD); cp "$APP/RELEASE" "$PIASEK/RELEASE.kopia"
+echo "<?php // szosty" > "$WARSZTAT/plik.php"; git -C "$WARSZTAT" commit -qam "szosty"; git -C "$WARSZTAT" push -q origin main
+printf '%s %s\n' "$(git -C "$WARSZTAT" rev-parse HEAD)" "2026-12-25T00:00:00Z" > "$APP/RELEASE"
+spr "commit starszy niz dzialajacy odrzucony" "jest starszy niz wersja" "$(uruchom oznacz "$PIATY")"
+cp "$PIASEK/RELEASE.kopia" "$APP/RELEASE"
+
+git -C "$WARSZTAT" remote set-url origin "$PIASEK/nie-ma-takiego.git"
+spr "bez polaczenia z repozytorium odmawia" "nie zakladam tagu" "$(uruchom oznacz "$PIATY")"
+
 echo "--- domena nadal pilnowana ---"
 spr "niedozwolona domena odrzucona przed czymkolwiek" "Niedozwolona domena" \
   "$(bash "$AKCJA" podglad_wdrozenia '../../etc' 2>&1)"

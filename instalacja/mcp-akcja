@@ -31,6 +31,8 @@ LIMIT_BUDOWY=${MCP_LIMIT_BUDOWY:-1800}
 # wymaga repozytorium i czystego drzewa. Uruchamianie zestawu testow w dzialajacej aplikacji
 # byloby zreszta samo w sobie zle: pisze do storage/ i przestawia bufory.
 WARSZTAT_BAZA=${MCP_WARSZTAT:-$HOME/warsztat}
+# Jedyna galaz, z ktorej oznacz przyjmuje commity.
+GALAZ_WYDAN=${MCP_GALAZ_WYDAN:-main}
 
 # --- który katalog należy do tej domeny -------------------------------------
 # Kolejność ma znaczenie i nigdy nie zgaduje: najpierw katalog nazwany domeną,
@@ -408,6 +410,69 @@ sys.exit(0 if raport.get("verdict") == "ZIELONA" else 1)
     echo
     echo "Dzialajaca aplikacja nie zostala tknieta. Wdrozenie to osobny krok (wdroz) i wymaga"
     echo "zatwierdzonego tagu prod-*."
+    ;;
+
+  oznacz)
+    # Tag prod-* na wskazanym commicie. Niczego nie wdraza, ale wystawia zgode na wydanie,
+    # wiec kazda watpliwosc konczy sie odmowa, a nie ostrzezeniem.
+    SHA=${DODATKOWY%%:*}; TAG=""
+    [[ "$DODATKOWY" == *:* ]] && TAG=${DODATKOWY#*:}
+    [[ "$SHA" =~ ^[0-9a-f]{7,40}$ ]] || { echo "Niedozwolony commit - podaj SHA, nie nazwe galezi."; exit 2; }
+    [ -z "$TAG" ] || [[ "$TAG" =~ ^prod-[0-9A-Za-z._-]+$ ]] || { echo "Niedozwolony tag."; exit 2; }
+    WARSZTAT=$(ustal_warsztat) || exit 1
+    export GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes'
+
+    # Inaczej niz w podgladzie, nieudane pobranie konczy prace: na nieaktualnej kopii nie wiadomo
+    # ani co jest na galezi glownej, ani jakie tagi juz istnieja.
+    BLAD=$(timeout 60 git -C "$WARSZTAT" fetch --quiet --tags origin \
+           "+refs/heads/$GALAZ_WYDAN:refs/remotes/origin/$GALAZ_WYDAN" 2>&1) || {
+      echo "Nie pobralem zmian z repozytorium, wiec nie zakladam tagu."
+      echo "${BLAD:0:400}"; exit 1; }
+
+    PELNY=$(git -C "$WARSZTAT" rev-parse --verify --quiet "$SHA^{commit}") \
+      || { echo "Nie ma commitu $SHA w repozytorium albo skrot jest niejednoznaczny."; exit 1; }
+    git -C "$WARSZTAT" merge-base --is-ancestor "$PELNY" "refs/remotes/origin/$GALAZ_WYDAN" \
+      || { echo "Commit ${PELNY:0:12} nie jest na galezi $GALAZ_WYDAN. Wydaje sie tylko to, co zostalo scalone."; exit 1; }
+
+    # Tag na commicie starszym niz dzialajacy bylby cofnieciem produkcji przebranym za wydanie.
+    if TERAZ=$(wdrozony_sha) && TERAZ=$(git -C "$WARSZTAT" rev-parse --verify --quiet "$TERAZ^{commit}"); then
+      if [ "$PELNY" != "$TERAZ" ] && git -C "$WARSZTAT" merge-base --is-ancestor "$PELNY" "$TERAZ"; then
+        echo "Commit ${PELNY:0:12} jest starszy niz wersja, ktora dziala (${TERAZ:0:12}). Do powrotu sluzy cofnij."; exit 1
+      fi
+    else
+      TERAZ=""
+    fi
+
+    JUZ=$(git -C "$WARSZTAT" tag --points-at "$PELNY" --list 'prod-*' | head -1)
+    if [ -n "$JUZ" ]; then
+      echo "Commit ${PELNY:0:12} ma juz tag $JUZ. Nowego nie zakladam."; exit 0
+    fi
+
+    if [ -z "$TAG" ]; then
+      DZIEN=$(TZ=Europe/Warsaw date +%Y%m%d); N=1
+      while git -C "$WARSZTAT" rev-parse --verify --quiet "refs/tags/prod-$DZIEN-$N" >/dev/null; do N=$((N+1)); done
+      TAG="prod-$DZIEN-$N"
+    elif git -C "$WARSZTAT" rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
+      echo "Tag $TAG juz istnieje i wskazuje inny commit. Istniejacych tagow nie przesuwam."; exit 1
+    fi
+
+    # Tag opisany (-a), bo lekki dziedziczy date commitu i najnowszy_tag musialby zgadywac kolejnosc.
+    git -C "$WARSZTAT" -c user.name="serwer-mcp" -c user.email="serwer-mcp@localhost" -c tag.gpgSign=false \
+      tag -a "$TAG" "$PELNY" -m "Wydanie $DOMENA przez serwer MCP" \
+      || { echo "Nie zalozylem tagu $TAG (niedozwolona nazwa?)."; exit 1; }
+    # Bez --force: gdyby ktos w tej samej chwili wyslal tag o tej nazwie, wygrywa tamten.
+    if ! BLAD=$(timeout 60 git -C "$WARSZTAT" push --quiet origin "refs/tags/$TAG" 2>&1); then
+      # Tag tylko lokalny wygladalby dla przygotuj_paczke jak zatwierdzony, choc nikt go nie widzi.
+      git -C "$WARSZTAT" tag -d "$TAG" >/dev/null
+      echo "Repozytorium odrzucilo tag $TAG, lokalny usunalem. Czy klucz tego konta ma prawo zapisu? (README, oznacz)"
+      echo "${BLAD:0:400}"; exit 1
+    fi
+
+    echo "Tag:      $TAG"
+    echo "Commit:   $PELNY"
+    echo "Opis:     $(git -C "$WARSZTAT" log -1 --format='%cs %s' "$PELNY")"
+    [ -n "$TERAZ" ] && echo "Dojdzie:  $(git -C "$WARSZTAT" rev-list --count "$TERAZ..$PELNY") commitow wzgledem dzialajacej wersji ${TERAZ:0:12}"
+    echo "Nic nie zostalo wdrozone. Dalej: podglad_wdrozenia, przygotuj_paczke, wdroz."
     ;;
 
   purge)
