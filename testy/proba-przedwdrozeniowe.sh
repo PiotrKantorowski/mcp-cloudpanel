@@ -71,6 +71,23 @@ spr "bateria NIE jest akcja zapisu" "nie" \
 spr "podglad NIE jest akcja zapisu" "nie" \
   "$(php -r 'require $argv[1]; echo in_array("podglad_wdrozenia", AKCJE_ZAPISU, true) ? "tak" : "nie";' "$KORZEN/serwer/narzedzia.php")"
 
+echo "--- oznacz: zgoda na wydanie ---"
+SHA=0123456789abcdef0123456789abcdef01234567
+spr "oznacz przekazuje sam commit" "[oznacz] [sklep.przyklad.pl] [$SHA]" \
+  "$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":\"$SHA\"}")"
+spr "oznacz przekazuje commit z tagiem" "[oznacz] [sklep.przyklad.pl] [$SHA:prod-7]" \
+  "$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":\"$SHA\",\"tag\":\"prod-7\"}")"
+for zly in '"main"' '["x"]' "\"$SHA\\n\"" "\"$SHA:prod-1\""; do
+  W=$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":$zly}")
+  spr "zly commit odrzucony: ${zly:0:12}" "Podaj SHA commitu" "$W"
+  nie_ma "i nie dociera do wykonawcy" "WYKONAWCA" "$W"
+done
+spr "brak commitu odrzucony" "Podaj SHA commitu" "$(wolaj oznacz '{"domena":"sklep.przyklad.pl"}')"
+spr "tag spoza wzorca odrzucony" "nie wygląda na tag wdrożeniowy" \
+  "$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":\"$SHA\",\"tag\":\"v1\"}")"
+nie_ma "bez prawa zapisu oznacz jest niewidoczne" "oznacz" "$(nazwy "$LARAVEL" "$ODCZYT")"
+nie_ma "strona z wylaczonym zapisem nie daje oznacz" "oznacz" "$(nazwy "$LARAVEL_RO" "$PELNE")"
+
 echo "--- tylko Laravel ---"
 spr "na WordPressie bateria odmawia z wyjasnieniem" "działa tylko na aplikacjach Laravela" \
   "$(wolaj bateria '{"domena":"blog.przyklad.pl"}')"
