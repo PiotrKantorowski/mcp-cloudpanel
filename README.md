@@ -166,6 +166,18 @@ wdrożeniowy (Settings → Deploy keys → Allow write access) założony na kon
 może wysyłać nie tylko tagi, ale i gałęzie, a leży na koncie, na którym działa aplikacja. Przed
 jego dodaniem włącz ochronę gałęzi `main`; w prywatnym repozytorium wymaga to płatnego planu GitHuba.
 
+#### Podłączenie strony jednym skryptem
+
+Po scaleniu i `instalacja/aktualizuj.sh`, na serwerze, z konta administracyjnego:
+
+```bash
+instalacja/podlacz-strone.sh <konto-mcp> <konto-strony> <domena> <właściciel/repozytorium>
+```
+
+Zakłada klucz i kopię roboczą, a na końcu sprawdza, czy `sudo` przepuści `wdroz`. Przy pierwszym
+uruchomieniu wypisuje klucz do dodania na GitHubie i kończy; po dodaniu uruchom go ponownie.
+Niczego nie wdraża i nie zmienia `/etc/sudoers.d`: brakujący wpis podaje do wklejenia.
+
 ## Aktualizacja
 
 Po `git pull` w `~/apps/serwer-mcp`, z konta serwera MCP (nie jako root):
@@ -390,7 +402,7 @@ testy/uruchom.sh
 
 Buduje piaskownicę w katalogu tymczasowym: serwer PHP na pętli zwrotnej, atrapa `sudo`
 i atrapa wykonawcy, własny plik tokenów. Przechodzi przez pełny przepływ OAuth, protokół
-MCP i przypadki brzegowe — 216 prób. Niczego nie instaluje i niczego nie dotyka poza
+MCP i przypadki brzegowe — 238 prób. Niczego nie instaluje i niczego nie dotyka poza
 własnym katalogiem tymczasowym.
 
 Ostatni zestaw (`proba-akcja.sh`) nie korzysta z serwera HTTP: stawia własny `HOME`

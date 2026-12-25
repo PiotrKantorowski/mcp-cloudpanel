@@ -229,6 +229,20 @@ rm -f "$HOME/ZEPSUJ_COMPOSER"
 nie_ma "budowa nie dotknela aplikacji"   "nowa_tabela" "$(ls -R "$APP")"
 spr "aplikacja nadal ma stary RELEASE"   "$BAZOWY" "$(cat "$APP/RELEASE")"
 
+echo "--- npm: z katalogu domowego albo wcale ---"
+echo "{}" > "$WARSZTAT/package.json"; git -C "$WARSZTAT" add package.json; git -C "$WARSZTAT" commit -qm "front-end"; git -C "$WARSZTAT" tag prod-npm
+mv "$HOME/bin/npm" "$PIASEK/npm"
+# PATH bez zadnego npm, zeby wynik nie zalezal od maszyny.
+mkdir -p "$PIASEK/bez-npm"; for p in bash env git tar find sort xargs sha256sum mktemp ln rm mkdir cat date dirname readlink id wc cut tail timeout grep ls python3 head gzip; do k=/usr/bin/$p; [ -x "$k" ] || k=$(command -v "$p"); ln -sf "$k" "$PIASEK/bez-npm/$p"; done
+bez_npm() { PATH="$HOME/bin:$PIASEK/bez-npm" bash "$AKCJA" przygotuj_paczke "$DOM" prod-npm 2>&1; }
+W=$(bez_npm); KOD=$?
+spr "bez npm paczka nie jest gotowa"     "NIE jest gotowa" "$W"
+spr "i konczy sie bledem"                "1" "$KOD"
+nie_ma "i nie dostaje sum kontrolnych"   "sha256" "$(ls "$HOME/paczki/$DOM" | grep prod-npm)"
+mkdir -p "$HOME/node/bin"; mv "$PIASEK/npm" "$HOME/node/bin/npm"
+spr "npm z katalogu domowego wystarcza"  "SHA-256 tgz:" "$(bez_npm)"
+mv "$HOME/node/bin/npm" "$HOME/bin/npm"; git -C "$WARSZTAT" tag -d prod-npm >/dev/null; git -C "$WARSZTAT" reset -q --hard HEAD~1
+
 echo "--- oznacz ---"
 # Prawdziwe zdalne repozytorium (gole, na dysku), zeby sprawdzic wysylke tagu, a nie jej atrape.
 ZDALNE="$PIASEK/zdalne.git"

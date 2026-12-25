@@ -380,6 +380,8 @@ sys.exit(0 if raport.get("verdict") == "ZIELONA" else 1)
     }
 
     cd "$CEL"
+    # Node bywa zainstalowany tylko w katalogu domowym strony, a sudo nie przekazuje jej PATH.
+    [ -x "$HOME/node/bin/npm" ] && export PATH="$HOME/node/bin:$PATH"
     buduj "composer install --no-dev --optimize-autoloader" \
       composer install --no-dev --optimize-autoloader --no-interaction --no-progress || exit 1
     buduj "artisan filament:assets" "$PHP" artisan filament:assets || exit 1
@@ -388,7 +390,10 @@ sys.exit(0 if raport.get("verdict") == "ZIELONA" else 1)
         buduj "npm ci" npm ci --no-audit --no-fund || exit 1
         buduj "npm run build" npm run build || exit 1
       else
-        echo "(brak npm - front-end nie zostal zbudowany; paczka jest NIEKOMPLETNA)"
+        # Bez sum kontrolnych wdroz.sh nie przyjmie tej paczki. Samo ostrzezenie konczylo sie dotad
+        # komunikatem o gotowej paczce, ktora na produkcje zawiozlaby strone bez nowych styli.
+        echo "Brak programu npm, a repozytorium ma package.json. Paczka NIE jest gotowa; $CEL zostaje do obejrzenia." >&2
+        exit 1
       fi
     fi
     echo
