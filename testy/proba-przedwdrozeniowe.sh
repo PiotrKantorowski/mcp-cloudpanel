@@ -73,18 +73,29 @@ spr "podglad NIE jest akcja zapisu" "nie" \
 
 echo "--- oznacz: zgoda na wydanie ---"
 SHA=0123456789abcdef0123456789abcdef01234567
-spr "oznacz przekazuje sam commit" "[oznacz] [sklep.przyklad.pl] [$SHA]" \
-  "$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":\"$SHA\"}")"
-spr "oznacz przekazuje commit z tagiem" "[oznacz] [sklep.przyklad.pl] [$SHA:prod-7]" \
-  "$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":\"$SHA\",\"tag\":\"prod-7\"}")"
+Z=',"pr":896,"zgoda_wlasciciela":true'
+spr "oznacz przekazuje commit i PR" "[oznacz] [sklep.przyklad.pl] [$SHA:896]" \
+  "$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":\"$SHA\"$Z}")"
+spr "oznacz przekazuje commit, PR i tag" "[oznacz] [sklep.przyklad.pl] [$SHA:896:prod-7]" \
+  "$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":\"$SHA\",\"tag\":\"prod-7\"$Z}")"
 for zly in '"main"' '["x"]' "\"$SHA\\n\"" "\"$SHA:prod-1\""; do
-  W=$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":$zly}")
+  W=$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":$zly$Z}")
   spr "zly commit odrzucony: ${zly:0:12}" "Podaj SHA commitu" "$W"
   nie_ma "i nie dociera do wykonawcy" "WYKONAWCA" "$W"
 done
-spr "brak commitu odrzucony" "Podaj SHA commitu" "$(wolaj oznacz '{"domena":"sklep.przyklad.pl"}')"
+spr "brak commitu odrzucony" "Podaj SHA commitu" "$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\"$Z}")"
+for zly in '' ',"pr":0' ',"pr":-1' ',"pr":"896"' ',"pr":"896:prod-1"' ',"pr":[896]' ',"pr":99999999'; do
+  W=$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":\"$SHA\",\"zgoda_wlasciciela\":true$zly}")
+  spr "zly numer PR odrzucony: ${zly:-brak}" "Podaj numer scalonego PR" "$W"
+  nie_ma "i nie dociera do wykonawcy" "WYKONAWCA" "$W"
+done
+for zly in '' ',"zgoda_wlasciciela":false' ',"zgoda_wlasciciela":"true"' ',"zgoda_wlasciciela":1'; do
+  W=$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":\"$SHA\",\"pr\":896$zly}")
+  spr "bez zgody odmowa: ${zly:-brak}" "Bez wyraźnej zgody właściciela" "$W"
+  nie_ma "i nie dociera do wykonawcy" "WYKONAWCA" "$W"
+done
 spr "tag spoza wzorca odrzucony" "nie wygląda na tag wdrożeniowy" \
-  "$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":\"$SHA\",\"tag\":\"v1\"}")"
+  "$(wolaj oznacz "{\"domena\":\"sklep.przyklad.pl\",\"commit\":\"$SHA\",\"tag\":\"v1\"$Z}")"
 nie_ma "bez prawa zapisu oznacz jest niewidoczne" "oznacz" "$(nazwy "$LARAVEL" "$ODCZYT")"
 nie_ma "strona z wylaczonym zapisem nie daje oznacz" "oznacz" "$(nazwy "$LARAVEL_RO" "$PELNE")"
 

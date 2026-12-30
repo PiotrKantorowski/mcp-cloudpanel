@@ -250,48 +250,63 @@ git init -q --bare "$ZDALNE"
 git -C "$WARSZTAT" remote add origin "$ZDALNE"
 git -C "$WARSZTAT" push -q origin main --tags
 zdalny() { git -C "$ZDALNE" rev-parse --verify --quiet "refs/tags/$1^{commit}" || echo brak; }
-echo "<?php // trzeci" > "$WARSZTAT/plik.php"; git -C "$WARSZTAT" commit -qam "trzeci"
+echo "<?php // trzeci" > "$WARSZTAT/plik.php"; git -C "$WARSZTAT" commit -qam "Merge pull request #13 from x/trzeci"
 TRZECI=$(git -C "$WARSZTAT" rev-parse HEAD)
-spr "commit spoza zdalnej galezi glownej odrzucony" "nie jest na galezi main" "$(uruchom oznacz "$TRZECI")"
+spr "commit spoza zdalnej galezi glownej odrzucony" "nie jest na galezi main" "$(uruchom oznacz "$TRZECI:13")"
 git -C "$WARSZTAT" push -q origin main
 DZIEN=$(TZ=Europe/Warsaw date +%Y%m%d)
-W=$(uruchom oznacz "$TRZECI")
+W=$(uruchom oznacz "$TRZECI:13")
 spr "nadaje nazwe z data i numerem"         "Tag:      prod-$DZIEN-1" "$W"
 spr "tag dotarl do zdalnego repozytorium"   "$TRZECI" "$(zdalny "prod-$DZIEN-1")"
 spr "mowi, ile commitow dojdzie"            "Dojdzie:  2 commitow" "$W"
 spr "mowi, ze nic nie wdrozyl"              "Nic nie zostalo wdrozone" "$W"
 spr "tag jest opisany, nie lekki"           "tag" "$(git -C "$ZDALNE" cat-file -t "refs/tags/prod-$DZIEN-1")"
+ADN=$(git -C "$ZDALNE" tag -l --format='%(contents)' "prod-$DZIEN-1")
+spr "adnotacja ma numer PR"                 "PR: #13" "$ADN"
+spr "adnotacja ma pelny SHA"                "Commit: $TRZECI" "$ADN"
+spr "adnotacja ma zgode wlasciciela"        "Zgoda: polecenie wlasciciela w rozmowie" "$ADN"
+spr "adnotacja mowi, kto zalozyl"           "Zalozyl: asystent przez serwer MCP" "$ADN"
 spr "podglad bierze nowy tag jako najnowszy" "prod-$DZIEN-1" "$(uruchom podglad_wdrozenia)"
-spr "drugi raz ten sam commit: bez nowego tagu" "ma juz tag prod-$DZIEN-1" "$(uruchom oznacz "$TRZECI")"
+spr "drugi raz ten sam commit: bez nowego tagu" "ma juz tag prod-$DZIEN-1" "$(uruchom oznacz "$TRZECI:13")"
 spr "i zdalnie nadal nie ma drugiego"       "brak" "$(zdalny "prod-$DZIEN-2")"
 
-echo "<?php // czwarty" > "$WARSZTAT/plik.php"; git -C "$WARSZTAT" commit -qam "czwarty"; git -C "$WARSZTAT" push -q origin main
+echo "<?php // czwarty" > "$WARSZTAT/plik.php"; git -C "$WARSZTAT" commit -qam "Czwarty (#14)"; git -C "$WARSZTAT" push -q origin main
 CZWARTY=$(git -C "$WARSZTAT" rev-parse HEAD)
-spr "istniejacy tag nie jest przesuwany"    "nie przesuwam" "$(uruchom oznacz "$CZWARTY:prod-$DZIEN-1")"
+spr "istniejacy tag nie jest przesuwany"    "nie przesuwam" "$(uruchom oznacz "$CZWARTY:14:prod-$DZIEN-1")"
 spr "i nadal wskazuje poprzedni commit"     "$TRZECI" "$(zdalny "prod-$DZIEN-1")"
-spr "nazwa galezi odrzucona"                "Niedozwolony commit" "$(uruchom oznacz main)"
-spr "tag spoza wzorca odrzucony"            "Niedozwolony tag" "$(uruchom oznacz "$CZWARTY:v1")"
-spr "nieznany commit odrzucony"             "Nie ma commitu" "$(uruchom oznacz 0123456789abcdef0123456789abcdef01234567)"
+spr "nazwa galezi odrzucona"                "Niedozwolony commit" "$(uruchom oznacz main:14)"
+spr "tag spoza wzorca odrzucony"            "Niedozwolony tag" "$(uruchom oznacz "$CZWARTY:14:v1")"
+spr "nieznany commit odrzucony"             "Nie ma commitu" "$(uruchom oznacz 0123456789abcdef0123456789abcdef01234567:14)"
+
+spr "brak numeru PR odrzucony"              "Niedozwolony numer PR" "$(uruchom oznacz "$CZWARTY")"
+spr "PR jako tekst odrzucony"               "Niedozwolony numer PR" "$(uruchom oznacz "$CZWARTY:prod-1")"
+spr "PR spoza wydania odrzucony"            "nie wnosi PR #99" "$(uruchom oznacz "$CZWARTY:99")"
+spr "numer bedacy poczatkiem innego tez"    "nie wnosi PR #1 " "$(uruchom oznacz "$CZWARTY:1")"
+spr "po odmowach nadal bez tagu"            "brak" "$(zdalny "prod-$DZIEN-2")"
 
 # Zdalne odmawia zapisu: tag nie moze zostac lokalnie, bo przygotuj_paczke uznaloby go za zgode.
 printf '#!/bin/sh\necho "klucz tylko do odczytu" >&2; exit 1\n' > "$ZDALNE/hooks/pre-receive"; chmod +x "$ZDALNE/hooks/pre-receive"
-W=$(uruchom oznacz "$CZWARTY"); KOD=$?
+W=$(uruchom oznacz "$CZWARTY:14"); KOD=$?
 spr "odmowa zdalnego jest bledem"           "1" "$KOD"
 spr "odmowa podaje powod"                   "klucz tylko do odczytu" "$W"
 spr "lokalny tag po odmowie usuniety"       "brak" "$(git -C "$WARSZTAT" rev-parse --verify --quiet "refs/tags/prod-$DZIEN-2" || echo brak)"
 rm -f "$ZDALNE/hooks/pre-receive"
 
-spr "kolejny commit dostaje kolejny numer"  "Tag:      prod-$DZIEN-2" "$(uruchom oznacz "${CZWARTY:0:10}")"
+W=$(uruchom oznacz "${CZWARTY:0:10}:14")
+spr "kolejny commit dostaje kolejny numer"  "Tag:      prod-$DZIEN-2" "$W"
+spr "skrot SHA rozwiniety w adnotacji"      "Commit: $CZWARTY" "$(git -C "$ZDALNE" tag -l --format='%(contents)' "prod-$DZIEN-2")"
+spr "ostrzega o innych PR w wydaniu"        "wnosi tez inne PR: #13" "$W"
+spr "inne PR takze w adnotacji"             "Razem z nim: #13" "$(git -C "$ZDALNE" tag -l --format='%(contents)' "prod-$DZIEN-2")"
 
-echo "<?php // piaty" > "$WARSZTAT/plik.php"; git -C "$WARSZTAT" commit -qam "piaty"; git -C "$WARSZTAT" push -q origin main
+echo "<?php // piaty" > "$WARSZTAT/plik.php"; git -C "$WARSZTAT" commit -qam "Merge pull request #15 from x/piaty"; git -C "$WARSZTAT" push -q origin main
 PIATY=$(git -C "$WARSZTAT" rev-parse HEAD); cp "$APP/RELEASE" "$PIASEK/RELEASE.kopia"
 echo "<?php // szosty" > "$WARSZTAT/plik.php"; git -C "$WARSZTAT" commit -qam "szosty"; git -C "$WARSZTAT" push -q origin main
 printf '%s %s\n' "$(git -C "$WARSZTAT" rev-parse HEAD)" "2026-12-25T00:00:00Z" > "$APP/RELEASE"
-spr "commit starszy niz dzialajacy odrzucony" "jest starszy niz wersja" "$(uruchom oznacz "$PIATY")"
+spr "commit starszy niz dzialajacy odrzucony" "jest starszy niz wersja" "$(uruchom oznacz "$PIATY:15")"
 cp "$PIASEK/RELEASE.kopia" "$APP/RELEASE"
 
 git -C "$WARSZTAT" remote set-url origin "$PIASEK/nie-ma-takiego.git"
-spr "bez polaczenia z repozytorium odmawia" "nie zakladam tagu" "$(uruchom oznacz "$PIATY")"
+spr "bez polaczenia z repozytorium odmawia" "nie zakladam tagu" "$(uruchom oznacz "$PIATY:15")"
 
 echo "--- domena nadal pilnowana ---"
 spr "niedozwolona domena odrzucona przed czymkolwiek" "Niedozwolona domena" \
