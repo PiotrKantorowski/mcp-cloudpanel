@@ -32,7 +32,7 @@ Cmnd_Alias MCP_ODCZYT = /usr/local/libexec/mcp-akcja status *, \
 
 Cmnd_Alias MCP_LOGI = /usr/local/libexec/mcp-akcja logi *
 
-# Zapis: pełny zestaw (wdroz, cofnij, purge, przygotuj_paczke), tylko na kontach STRONY_ZAPIS.
+# Zapis: pełny zestaw (wdroz, cofnij, purge, przygotuj_paczke, oznacz), tylko na kontach STRONY_ZAPIS.
 # przygotuj_paczke jest tu dlatego, że buduje z manifestów wskazanego tagu, a composer i npm
 # uruchamiają skrypty cyklu życia z tych manifestów - to wykonanie cudzego kodu na koncie strony.
 Cmnd_Alias MCP_ZAPIS = /usr/local/libexec/mcp-akcja

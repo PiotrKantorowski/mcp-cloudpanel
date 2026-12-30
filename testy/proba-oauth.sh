@@ -86,7 +86,7 @@ spr "tools/list ma komplet narzedzi" '"purge"' "$LISTA"
 ILE=$(echo "$LISTA" | php -r '$d=json_decode(stream_get_contents(STDIN),true);echo count($d["result"]["tools"]??[]);')
 # Liczba pilnuje, zeby narzedzie nie wyparowalo po cichu z listy ani sie na niej nie pojawilo
 # bez testu. Rosnie razem z NARZEDZIA w serwer/narzedzia.php.
-spr "dokladnie 10" "10" "$ILE"
+spr "dokladnie 11" "11" "$ILE"
 spr "token osobisty dziala tez wprost" '"result"' "$(mcp "$TOK" '{"jsonrpc":"2.0","id":3,"method":"tools/list"}')"
 spr "wdroz na stronie bez zapisu odrzucony" 'wyłączony zapis' \
   "$(mcp "$AT" '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"wdroz","arguments":{"domena":"blog.przyklad.pl"}}}')"

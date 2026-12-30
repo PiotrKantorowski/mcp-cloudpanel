@@ -24,7 +24,7 @@ Sudoers rozdziela dwa poziomy:
   (dopuszcza je `Cmnd_Alias MCP_ODCZYT`, dopasowujący nazwę akcji).
 - `STRONY_ZAPIS` — pełny zestaw akcji, tylko wybrane konta.
 
-Zapis (`wdroz`, `cofnij`, `purge`) wymaga `'zapis' => true` w `serwer/konfiguracja.php`
+Zapis (`wdroz`, `cofnij`, `purge`, `przygotuj_paczke`, `oznacz`) wymaga `'zapis' => true` w `serwer/konfiguracja.php`
 **i** obecności konta w `Runas_Alias STRONY_ZAPIS`. Jedno bez drugiego nie wystarcza —
 to celowe: żeby otworzyć stronę na wdrożenia, trzeba ruszyć dwa pliki, w tym jeden
 wymagający roota.
@@ -50,6 +50,7 @@ Wpisy `sudo` zostają w syslogu — to jedyny ślad, którego konto serwera MCP 
 | `bateria` | odczyt | bramka jakości (`tools/bateria.py`) w kopii roboczej: werdykt, liczby, ścieżka logu |
 | `podglad_wdrozenia` | odczyt | co zmieniłby tag: pliki, migracje, `.env.example`, rozmiar |
 | `przygotuj_paczke`  | zapis  | budowa paczki tagu do katalogu tymczasowego, bez podmiany aplikacji |
+| `oznacz`  | zapis  | zakłada tag `prod-*` na wskazanym commicie z `main` i wysyła go do repozytorium |
 
 Wdrożeniami zajmuje się `deploy/wdroz.sh` po stronie aplikacji — ten serwer go tylko
 uruchamia. WordPressów tak się nie wdraża; aktualizuje się je z panelu WordPressa.
@@ -139,6 +140,43 @@ nie wchodzi.
 Nic z tego katalogu nie trafia do `$APP`. Podmiany dokonuje dopiero `wdroz`, po
 zatwierdzeniu przez człowieka. Nieudany krok zostawia katalog do obejrzenia i mówi wprost,
 że paczka nie jest gotowa. Limit czasu: `MCP_LIMIT_BUDOWY` (domyślnie 1800 s).
+
+### Zatwierdzenie z telefonu: `oznacz`
+
+Tag `prod-*` jest zgodą człowieka na wydanie. `oznacz` pozwala wystawić go z rozmowy, bez terminala
+i bez strony GitHuba. Zgoda pozostaje osobnym krokiem: narzędzie niczego nie wdraża.
+
+Trzeba wiedzieć, co się przez to zmienia. Dotąd serwer MCP nie umiał sam wystawić zgody, więc
+bez człowieka na GitHubie nie dało się niczego wydać. Z `oznacz` pilnuje tego już tylko
+potwierdzenie wywołania w kliencie, dlatego nie ustawiaj temu narzędziu „zawsze zezwalaj".
+
+Narzędzie odmawia, gdy:
+
+- zamiast SHA dostaje nazwę gałęzi (gałąź mogła się przesunąć od chwili zgody),
+- commitu nie ma na `main` (inna gałąź: `MCP_GALAZ_WYDAN`),
+- commit jest starszy niż działająca wersja z `RELEASE`,
+- tag o tej nazwie już istnieje; tagów nie przesuwa i nie nadpisuje,
+- nie da się pobrać zmian z repozytorium.
+
+Commit, który ma już tag `prod-*`, nie dostaje drugiego. Bez podanej nazwy powstaje
+`prod-RRRRMMDD-N` z kolejnym wolnym numerem.
+
+Wymaga kopii roboczej (wyżej), której `origin` **przyjmuje zapis**. Na GitHubie to osobny klucz
+wdrożeniowy (Settings → Deploy keys → Allow write access) założony na koncie strony. Taki klucz
+może wysyłać nie tylko tagi, ale i gałęzie, a leży na koncie, na którym działa aplikacja. Przed
+jego dodaniem włącz ochronę gałęzi `main`; w prywatnym repozytorium wymaga to płatnego planu GitHuba.
+
+#### Podłączenie strony jednym skryptem
+
+Po scaleniu i `instalacja/aktualizuj.sh`, na serwerze, z konta administracyjnego:
+
+```bash
+instalacja/podlacz-strone.sh <konto-mcp> <konto-strony> <domena> <właściciel/repozytorium>
+```
+
+Zakłada klucz i kopię roboczą, a na końcu sprawdza, czy `sudo` przepuści `wdroz`. Przy pierwszym
+uruchomieniu wypisuje klucz do dodania na GitHubie i kończy; po dodaniu uruchom go ponownie.
+Niczego nie wdraża i nie zmienia `/etc/sudoers.d`: brakujący wpis podaje do wklejenia.
 
 ## Aktualizacja
 
@@ -364,7 +402,7 @@ testy/uruchom.sh
 
 Buduje piaskownicę w katalogu tymczasowym: serwer PHP na pętli zwrotnej, atrapa `sudo`
 i atrapa wykonawcy, własny plik tokenów. Przechodzi przez pełny przepływ OAuth, protokół
-MCP i przypadki brzegowe — 180 prób. Niczego nie instaluje i niczego nie dotyka poza
+MCP i przypadki brzegowe — 238 prób. Niczego nie instaluje i niczego nie dotyka poza
 własnym katalogiem tymczasowym.
 
 Ostatni zestaw (`proba-akcja.sh`) nie korzysta z serwera HTTP: stawia własny `HOME`

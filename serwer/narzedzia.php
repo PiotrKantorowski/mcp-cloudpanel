@@ -11,13 +11,15 @@ const WERSJE_PROTOKOLU = ['2025-06-18', '2025-03-26', '2024-11-05'];
 // wykonanie kodu na koncie strony - gate taki sam jak dla wdrozenia.
 // bateria i podglad_wdrozenia zostaja po stronie odczytu: na tym polega podzial, w ktorym agent
 // przygotowuje i sprawdza, a czlowiek zatwierdza. Gdyby wymagaly 'zapis', nie bylyby do niczego.
-const AKCJE_ZAPISU = ['wdroz', 'cofnij', 'purge', 'przygotuj_paczke'];
+// oznacz wymaga zapisu, bo tag prod-* jest zgoda na wydanie: kto moze go wystawic, ten decyduje,
+// co wolno wdrozyc. Nie moze tego robic osoba, ktora ma tylko odczyt.
+const AKCJE_ZAPISU = ['wdroz', 'cofnij', 'purge', 'przygotuj_paczke', 'oznacz'];
 
 // Pełna lista narzędzi. Nazwa spoza niej nie ma prawa dojść do sudo - inaczej
 // każda akcja dopisana kiedyś do mcp-akcja staje się od razu wywoływalna z sieci,
 // i to z pominięciem sprawdzenia 'zapis'.
 const NARZEDZIA = ['strony', 'status', 'logi', 'crony', 'wdroz', 'cofnij', 'purge',
-                   'bateria', 'podglad_wdrozenia', 'przygotuj_paczke'];
+                   'bateria', 'podglad_wdrozenia', 'przygotuj_paczke', 'oznacz'];
 const RODZAJE_LOGU = ['laravel', 'nginx', 'php', 'wdrozenia'];
 
 // Tag prod-* jest bramka akceptacji czlowieka i pozostaje nia takze dla narzedzi przygotowawczych:
@@ -27,10 +29,14 @@ const WZORZEC_TAGU = '^prod-[0-9A-Za-z._-]+$';
 
 // Narzedzia, ktore przyjmuja tag. Lista jest osobna od AKCJE_ZAPISU, bo podglad tagu niczego
 // nie zmienia, a mimo to musi sprawdzic tag tak samo surowo - trafia on do polecenia gita.
-const AKCJE_Z_TAGIEM = ['wdroz', 'podglad_wdrozenia', 'przygotuj_paczke'];
+const AKCJE_Z_TAGIEM = ['wdroz', 'podglad_wdrozenia', 'przygotuj_paczke', 'oznacz'];
+
+// Commit do oznaczenia podaje sie wprost, nigdy jako "main": galaz moze sie przesunac miedzy
+// zgoda czlowieka a wywolaniem i tag stanalby na czyms, czego nikt nie zatwierdzil.
+const WZORZEC_COMMITU = '^[0-9a-f]{7,40}$';
 
 // Narzedzia wymagajace aplikacji Laravela z repozytorium gita i Composerem.
-const AKCJE_LARAVELA = ['bateria', 'podglad_wdrozenia', 'przygotuj_paczke'];
+const AKCJE_LARAVELA = ['bateria', 'podglad_wdrozenia', 'przygotuj_paczke', 'oznacz'];
 
 // Czy ta osoba w ogóle widzi tę stronę.
 function wolno_strone(array $upr, string $domena): bool {
@@ -136,6 +142,20 @@ function lista_narzedzi(array $konf, array $upr): array {
             ]],
         ],
         [
+            'name' => 'oznacz',
+            'description' => 'Zakłada tag wdrożeniowy prod-* na wskazanym commicie z gałęzi głównej '
+                           . 'i wysyła go do repozytorium. Ten tag jest zgodą człowieka na wydanie: '
+                           . 'wywołuj wyłącznie, gdy użytkownik wprost zatwierdził wydanie tego commitu. '
+                           . 'Niczego nie wdraża i nigdy nie przesuwa istniejącego tagu.',
+            'inputSchema' => ['type' => 'object', 'required' => ['domena', 'commit'], 'properties' => [
+                'domena' => $domena($zapisywalne),
+                'commit' => ['type' => 'string', 'pattern' => WZORZEC_COMMITU,
+                             'description' => 'SHA zatwierdzonego commitu (7-40 znaków). Nazwa gałęzi nie przejdzie.'],
+                'tag'    => ['type' => 'string', 'pattern' => WZORZEC_TAGU,
+                             'description' => 'Nazwa tagu. Pominięta: prod-RRRRMMDD-N z kolejnym wolnym numerem.'],
+            ]],
+        ],
+        [
             'name' => 'purge',
             'description' => 'Czyści pamięć podręczną Varnisha tej jednej strony '
                            . '(żądanie PURGE do Varnisha na 127.0.0.1:6081). '
@@ -219,6 +239,13 @@ function wykonaj_narzedzie(array $konf, string $nazwa, array $arg, array $upr): 
         throw new InvalidArgumentException('Tag ma być napisem.');
     }
 
+    // Modyfikator D: bez niego $ dopuszcza znak nowej linii na koncu.
+    if ($nazwa === 'oznacz' && (!is_string($arg['commit'] ?? null)
+        || !preg_match('/' . WZORZEC_COMMITU . '/D', $arg['commit']))) {
+        throw new InvalidArgumentException(
+            'Podaj SHA commitu (7-40 znaków, małe litery a-f i cyfry), nie nazwę gałęzi.');
+    }
+
     $dodatkowy = match (true) {
         // Zakres z opisu narzędzia egzekwujemy tutaj, a nie dopiero w wykonawcy.
         $nazwa === 'logi' => ($arg['rodzaj'] ?? 'laravel') . ':' . max(1, min(200, (int) ($arg['linie'] ?? 50))),
@@ -229,6 +256,12 @@ function wykonaj_narzedzie(array $konf, string $nazwa, array $arg, array $upr): 
     if (in_array($nazwa, AKCJE_Z_TAGIEM, true) && $dodatkowy !== ''
         && !preg_match('/' . WZORZEC_TAGU . '/', $dodatkowy)) {
         throw new InvalidArgumentException("Tag '$dodatkowy' nie wygląda na tag wdrożeniowy prod-*.");
+    }
+
+    // Wykonawca bierze jeden argument dodatkowy, wiec commit i tag jada razem: <sha>[:<tag>].
+    // Tag jest juz sprawdzony wyzej, a dwukropek nie wystepuje w zadnym z obu wzorcow.
+    if ($nazwa === 'oznacz') {
+        $dodatkowy = $arg['commit'] . ($dodatkowy === '' ? '' : ':' . $dodatkowy);
     }
 
     $polecenie = sprintf('sudo -n -u %s %s %s %s %s 2>&1',
