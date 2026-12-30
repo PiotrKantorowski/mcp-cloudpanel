@@ -150,8 +150,14 @@ Trzeba wiedzieć, co się przez to zmienia. Dotąd serwer MCP nie umiał sam wys
 bez człowieka na GitHubie nie dało się niczego wydać. Z `oznacz` pilnuje tego już tylko
 potwierdzenie wywołania w kliencie, dlatego nie ustawiaj temu narzędziu „zawsze zezwalaj".
 
+Wymaga numeru PR i potwierdzenia `zgoda_wlasciciela: true`. Adnotacja tagu zapisuje numer PR, pełny SHA, inne PR,
+które wchodzą razem z nim, oraz zgodę z datą. Serwer nie wie, co padło w rozmowie: zapisuje oświadczenie wywołującego,
+a osobę pokazuje dziennik.
+
 Narzędzie odmawia, gdy:
 
+- brakuje numeru PR albo potwierdzenia zgody,
+- wskazany PR nie wchodzi w skład wydania (sprawdza opisy scaleń od działającej wersji do podanego commitu),
 - zamiast SHA dostaje nazwę gałęzi (gałąź mogła się przesunąć od chwili zgody),
 - commitu nie ma na `main` (inna gałąź: `MCP_GALAZ_WYDAN`),
 - commit jest starszy niż działająca wersja z `RELEASE`,
